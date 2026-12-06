@@ -13,3 +13,4 @@ typedef enum {
 } vitacompanion_promote_error;
 
 int promote_directory(const char *path);
+int uninstall_title(const char *title_id);

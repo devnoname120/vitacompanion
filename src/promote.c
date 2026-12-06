@@ -33,6 +33,7 @@ static struct {
     int (*initialize)(void);
     int (*get_state)(int *);
     int (*promote)(const char *, int);
+    int (*delete_pkg)(const char *);
     int initialized;
 } promoter;
 
@@ -442,13 +443,15 @@ static int prepare_package_head(const char *path)
 
 static int bind_promoter(void)
 {
-    /* Module name, library NID and these exports match retail 3.60-3.74. */
+    /* Module name, library NID and these exports match 3.60+ retail, devkit,
+     * testkit, and debug builds. */
     static const uint32_t nids[] = {
         0x93451536, /* scePromoterUtilityInit */
         0xABEC74D2, /* scePromoterUtilityGetState */
-        0x86641BC6  /* scePromoterUtilityPromotePkgWithRif */
+        0x86641BC6, /* scePromoterUtilityPromotePkgWithRif */
+        0x7D46752F  /* scePromoterUtilityDeletePkg */
     };
-    uintptr_t addresses[3] = {0};
+    uintptr_t addresses[4] = {0};
     size_t index;
     int result;
 
@@ -477,6 +480,7 @@ static int bind_promoter(void)
     promoter.initialize = (int (*)(void))addresses[0];
     promoter.get_state = (int (*)(int *))addresses[1];
     promoter.promote = (int (*)(const char *, int))addresses[2];
+    promoter.delete_pkg = (int (*)(const char *))addresses[3];
     return 0;
 }
 
@@ -538,4 +542,18 @@ int promote_directory(const char *path)
     /* Shell owns PAF and the shared PromoterUtil client. Keep the module
      * resident and do not unregister that client with Init/Exit per command. */
     return promoter.promote(path, 1);
+}
+
+int uninstall_title(const char *title_id)
+{
+    int result;
+
+    if (!title_id || !title_id_is_valid(title_id))
+        return VITACOMPANION_PROMOTE_ERROR_INVALID_TITLE_ID;
+
+    result = prepare_promoter();
+    if (result < 0)
+        return result;
+
+    return promoter.delete_pkg(title_id);
 }

@@ -94,11 +94,13 @@ class PromoteTests(unittest.TestCase):
             static int promoter_load_result;
             static int promoter_init_result;
             static int promoter_result;
+            static int promoter_delete_result;
             static int promoter_state;
             static int promoter_state_result;
             static int promoter_state_after_init;
             static uint32_t resolve_error_nid;
             static uint32_t resolve_null_nid;
+            static char last_deleted_title_id[32];
             static char sequence[32];
             static size_t sequence_length;
 
@@ -112,6 +114,7 @@ class PromoteTests(unittest.TestCase):
             {
                 memset(sfo_data, 0, sizeof(sfo_data));
                 memset(written_head, 0, sizeof(written_head));
+                memset(last_deleted_title_id, 0, sizeof(last_deleted_title_id));
                 memset(sequence, 0, sizeof(sequence));
                 sfo_size = 0;
                 written_head_size = 0;
@@ -125,6 +128,7 @@ class PromoteTests(unittest.TestCase):
                 promoter_load_result = 0;
                 promoter_init_result = 0;
                 promoter_result = 0;
+                promoter_delete_result = 0;
                 promoter_state = 0;
                 promoter_state_result = 0;
                 promoter_state_after_init = 0;
@@ -339,6 +343,14 @@ class PromoteTests(unittest.TestCase):
                 return promoter_result;
             }
 
+            static int mock_promoter_delete(const char *title_id)
+            {
+                append_sequence('U');
+                snprintf(last_deleted_title_id,
+                    sizeof(last_deleted_title_id), "%s", title_id);
+                return promoter_delete_result;
+            }
+
             int taiGetModuleExportFunc(const char *name,
                 uint32_t library_nid, uint32_t function_nid,
                 uintptr_t *address)
@@ -361,6 +373,10 @@ class PromoteTests(unittest.TestCase):
                 case 0x86641BC6:
                     append_sequence('C');
                     *address = (uintptr_t)mock_promoter_promote;
+                    break;
+                case 0x7D46752F:
+                    append_sequence('D');
+                    *address = (uintptr_t)mock_promoter_delete;
                     break;
                 default:
                     return -17;
@@ -460,7 +476,7 @@ class PromoteTests(unittest.TestCase):
                 head_exists = 1;
                 promoter_state_result = -95;
                 result = promote_directory(ROOT_PATH);
-                if (result != -95 || strcmp(sequence, "QLABCS") != 0)
+                if (result != -95 || strcmp(sequence, "QLABCDS") != 0)
                     return 14;
 
                 reset_state();
@@ -551,6 +567,44 @@ class PromoteTests(unittest.TestCase):
                 if (result != 0 || strcmp(sequence, "SR") != 0)
                     return 17;
 
+                reset_state();
+                result = uninstall_title(0);
+                if (result != VITACOMPANION_PROMOTE_ERROR_INVALID_TITLE_ID ||
+                    module_calls != 0 || sequence[0] != '\0')
+                    return 21;
+
+                reset_state();
+                result = uninstall_title("test00001");
+                if (result != VITACOMPANION_PROMOTE_ERROR_INVALID_TITLE_ID ||
+                    module_calls != 0 || sequence[0] != '\0')
+                    return 22;
+
+                reset_state();
+                result = uninstall_title("SHORT");
+                if (result != VITACOMPANION_PROMOTE_ERROR_INVALID_TITLE_ID ||
+                    module_calls != 0 || sequence[0] != '\0')
+                    return 23;
+
+                reset_state();
+                promoter_state = 1;
+                result = uninstall_title("TEST00001");
+                if (result != VITACOMPANION_PROMOTE_ERROR_BUSY ||
+                    strcmp(sequence, "S") != 0)
+                    return 24;
+
+                reset_state();
+                result = uninstall_title("TEST00001");
+                if (result != 0 || strcmp(sequence, "SU") != 0 ||
+                    strcmp(last_deleted_title_id, "TEST00001") != 0)
+                    return 25;
+
+                reset_state();
+                promoter_delete_result = -88;
+                result = uninstall_title("TEST00001");
+                if (result != -88 || strcmp(sequence, "SU") != 0 ||
+                    strcmp(last_deleted_title_id, "TEST00001") != 0)
+                    return 26;
+
                 return 0;
             }
             """,
@@ -625,10 +679,12 @@ class PromoteTests(unittest.TestCase):
         readme = (ROOT / "README.md").read_text()
 
         self.assertIn('{.name = "promote"', command_source)
+        self.assertIn('{.name = "uninstall"', command_source)
         self.assertIn("Only directory paths are supported", command_source)
         self.assertIn("src/promote.c", cmake_source)
         self.assertNotIn("ScePromoterUtil_stub", cmake_source)
         self.assertIn("| `promote`", readme)
+        self.assertIn("| `uninstall`", readme)
 
 
 if __name__ == "__main__":

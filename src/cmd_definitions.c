@@ -35,6 +35,7 @@ const cmd_definition cmd_definitions[] = {
     {.name = "reboot", .description = "Reboot the console", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_reboot},
     {.name = "release", .description = "Release a synthetic input", .min_arg_count = 1, .max_arg_count = 2, .validator = &validate_release, .executor = &cmd_release},
     {.name = "screen", .description = "Turn the screen on or off", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
+    {.name = "uninstall", .description = "Uninstall an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_uninstall},
     {.name = "version", .description = "Display the Vita Companion version", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_version},
     {.name = "wait", .description = "Wait for a duration such as 100ms or 3s", .min_arg_count = 1, .max_arg_count = 1, .validator = &validate_wait, .executor = &cmd_wait}
 };
@@ -195,6 +196,32 @@ void cmd_promote(char **arg_list, size_t arg_count, char *res_msg) {
     default:
       snprintf(res_msg, CMD_RESPONSE_MAX,
         "Error: Could not promote directory (0x%08X).\n",
+        (uint32_t)result);
+      break;
+  }
+}
+
+void cmd_uninstall(char **arg_list, size_t arg_count, char *res_msg) {
+  int result;
+
+  (void)arg_count;
+  result = uninstall_title(arg_list[1]);
+  switch (result) {
+    case 0:
+      strcpy(res_msg, "Uninstalled.\n");
+      break;
+    case VITACOMPANION_PROMOTE_ERROR_INVALID_TITLE_ID:
+      strcpy(res_msg, "Error: TITLE_ID must contain exactly nine uppercase characters.\n");
+      break;
+    case VITACOMPANION_PROMOTE_ERROR_API_UNAVAILABLE:
+      strcpy(res_msg, "Error: Promotion API is unavailable.\n");
+      break;
+    case VITACOMPANION_PROMOTE_ERROR_BUSY:
+      strcpy(res_msg, "Error: Promotion service is busy.\n");
+      break;
+    default:
+      snprintf(res_msg, CMD_RESPONSE_MAX,
+        "Error: Could not uninstall app (0x%08X).\n",
         (uint32_t)result);
       break;
   }
