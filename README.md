@@ -172,6 +172,10 @@ Supported button names are `select`, `start`, `up`, `right`, `down`, `left`,
 `l`, `r`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `triangle`, `circle`, `cross`
 (`x` is an alias), `square`, and `ps`.
 
+Prefix a button with `p2-` (`press p2-cross`) to press it for a second player.
+A handheld Vita has no controller port to emulate for it, so these buttons
+reach only apps that ask for them with `vitaCompanionKernelGetPlayer2()`.
+
 Use `left-stick` or `right-stick` as the analog-stick target. Coordinates are
 integers from 0 through 255, with 128 as the center:
 
