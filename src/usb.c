@@ -418,9 +418,12 @@ static int auto_enabled(void)
  */
 static void start_video(void)
 {
+    static int loaded; /* (once per boot: loading it again over the running one is not safe) */
+
     sceKernelDelayThread(500 * 1000); /* let the reply go out */
     vitaCompanionKernelUsbStop();
-    taiLoadStartKernelModule(VIDEO_PLUGIN, 0, NULL, 0);
+    if (!loaded && taiLoadStartKernelModule(VIDEO_PLUGIN, 0, NULL, 0) >= 0)
+        loaded = 1;
     sceKernelDelayThread(1000 * 1000);
     vitaCompanionKernelUsbStart();
 }

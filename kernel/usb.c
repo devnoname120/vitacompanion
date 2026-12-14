@@ -183,10 +183,13 @@ static int attach(int usb_version, void *user_data)
     return 0;
 }
 
+volatile int usb_input_lost;
+
 static void detach(void *user_data)
 {
     (void)user_data;
     connected = 0;
+    usb_input_lost = 1; /* (a button held when the cable went would stay held) */
     ksceUdcdReqCancelAll(&endpoints[EP_OUT]);
     ksceUdcdReqCancelAll(&endpoints[EP_IN]);
     ksceKernelSetEventFlag(event_flag, EVENT_RX | EVENT_TX);

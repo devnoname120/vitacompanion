@@ -6,6 +6,7 @@
 #include "usb.h"
 
 #include <psp2kern/ctrl.h>
+#include <psp2kern/kernel/cpu.h>
 #include <psp2kern/kernel/modulemgr.h>
 #include <psp2kern/kernel/suspend.h>
 #include <psp2kern/kernel/sysmem/data_transfers.h>
@@ -108,6 +109,11 @@ static int ctrl_thread(unsigned int args, void *argp)
         int analog_active;
 
         state_lock();
+        if (usb_input_lost)
+        {
+            usb_input_lost = 0;
+            clear_state();
+        }
         buttons = button_state;
         left = analog_states[VITACOMPANION_STICK_LEFT];
         right = analog_states[VITACOMPANION_STICK_RIGHT];
@@ -406,14 +412,17 @@ int vitaCompanionKernelSetButtons(uint32_t buttons, int pressed)
 {
     /* VITACOMPANION_BUTTON_P2 marks buttons of the second player. */
     uint32_t *state = (buttons & VITACOMPANION_BUTTON_P2) ? &button_state_p2 : &button_state;
+    uint32_t sys;
 
     buttons &= ~VITACOMPANION_BUTTON_P2;
+    ENTER_SYSCALL(sys);
     state_lock();
     if (pressed)
         *state |= buttons;
     else
         *state &= ~buttons;
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
@@ -422,21 +431,21 @@ int vitaCompanionKernelSetButtons(uint32_t buttons, int pressed)
  * a second player ask for it here. */
 int vitaCompanionKernelGetPlayer2(void)
 {
-    uint32_t buttons;
-
-    state_lock();
-    buttons = button_state_p2;
-    state_unlock();
-    return (int)buttons;
+    /* One aligned 32-bit read: no lock and no kernel call, so a game can ask
+     * every frame without entering the syscall stack. */
+    return (int)*(volatile uint32_t *)&button_state_p2;
 }
 
 int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active)
 {
+    uint32_t sys;
+
     if (stick < VITACOMPANION_STICK_LEFT ||
         stick > VITACOMPANION_STICK_RIGHT ||
         x < 0 || x > 255 || y < 0 || y > 255)
         return -1;
 
+    ENTER_SYSCALL(sys);
     state_lock();
     analog_states[stick].active = active != 0;
     analog_states[stick].x = active
@@ -444,6 +453,7 @@ int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active)
     analog_states[stick].y = active
         ? (uint8_t)y : VITACOMPANION_ANALOG_CENTER;
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
@@ -451,6 +461,7 @@ int vitaCompanionKernelSetTouch(int port, int slot_and_active, int x, int y)
 {
     int slot = slot_and_active & 0xff;
     int active = (slot_and_active & VITACOMPANION_TOUCH_ACTIVE_FLAG) != 0;
+    uint32_t sys;
 
     if (port < VITACOMPANION_TOUCH_FRONT ||
         port > VITACOMPANION_TOUCH_REAR ||
@@ -461,19 +472,25 @@ int vitaCompanionKernelSetTouch(int port, int slot_and_active, int x, int y)
         y < 0 || y > VITACOMPANION_TOUCH_MAX_Y)
         return -1;
 
+    ENTER_SYSCALL(sys);
     state_lock();
     touch_states[port][slot].active = active != 0;
     touch_states[port][slot].x = (uint16_t)x;
     touch_states[port][slot].y = (uint16_t)y;
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
 int vitaCompanionKernelReset(void)
 {
+    uint32_t sys;
+
+    ENTER_SYSCALL(sys);
     state_lock();
     clear_state();
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
