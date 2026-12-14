@@ -147,6 +147,12 @@ void cmd_launch(char **arg_list, size_t arg_count, char *res_msg) {
   if (sceAppMgrLaunchAppByUri(0x20000, uri) < 0) {
     strcpy(res_msg, "Error: cannot launch the app. Is the TITLEID correct?\n");
   } else {
+    /* From the lock screen or another LiveArea the shell may stop on the
+     * app's LiveArea ("Continue") instead of bringing it to the front, and
+     * the shell ignores synthetic input there. Asking again once the app
+     * is running resumes it, like tapping Continue. */
+    sceKernelDelayThread(2500 * 1000);
+    sceAppMgrLaunchAppByUri(0x20000, uri);
     strcpy(res_msg, "Launched.\n");
   }
 }
