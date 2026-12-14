@@ -31,6 +31,7 @@ static SceUID state_mutex = -1;
 static SceUID ctrl_thread_id = -1;
 static volatile int ctrl_thread_running;
 static uint32_t button_state;
+static uint32_t button_state_p2; /* second player: read by apps with vitaCompanionKernelGetPlayer2 */
 static analog_state analog_states[2];
 static vitacompanion_touch_point
     touch_states[2][VITACOMPANION_TOUCH_SLOTS];
@@ -62,6 +63,7 @@ static void clear_state(void)
     int slot;
 
     button_state = 0;
+    button_state_p2 = 0;
     for (port = 0; port < 2; ++port)
     {
         analog_states[port].active = 0;
@@ -402,13 +404,30 @@ int vitaCompanionKernelGetApiVersion(void)
 
 int vitaCompanionKernelSetButtons(uint32_t buttons, int pressed)
 {
+    /* VITACOMPANION_BUTTON_P2 marks buttons of the second player. */
+    uint32_t *state = (buttons & VITACOMPANION_BUTTON_P2) ? &button_state_p2 : &button_state;
+
+    buttons &= ~VITACOMPANION_BUTTON_P2;
     state_lock();
     if (pressed)
-        button_state |= buttons;
+        *state |= buttons;
     else
-        button_state &= ~buttons;
+        *state &= ~buttons;
     state_unlock();
     return 0;
+}
+
+/* The second player's buttons (SCE_CTRL_* bits). A handheld Vita has no
+ * controller port 1 to emulate (only PS TV mode does), so apps that support
+ * a second player ask for it here. */
+int vitaCompanionKernelGetPlayer2(void)
+{
+    uint32_t buttons;
+
+    state_lock();
+    buttons = button_state_p2;
+    state_unlock();
+    return (int)buttons;
 }
 
 int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active)

@@ -4,6 +4,8 @@
 #include <stdint.h>
 
 #define VITACOMPANION_ANALOG_CENTER 128
+/* Set on a button mask for the second player ("p2-cross"); apps read it with vitaCompanionKernelGetPlayer2. */
+#define VITACOMPANION_BUTTON_P2 0x80000000u
 #define VITACOMPANION_TOUCH_MAX_X 1919
 #define VITACOMPANION_TOUCH_MAX_Y 1087
 #define VITACOMPANION_TOUCH_SLOTS 4

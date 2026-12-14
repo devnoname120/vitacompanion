@@ -22,3 +22,4 @@ vitacompanion_kernel:
         - vitaCompanionKernelUsbState
         - vitaCompanionKernelUsbRead
         - vitaCompanionKernelUsbWrite
+        - vitaCompanionKernelGetPlayer2
