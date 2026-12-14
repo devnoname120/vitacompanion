@@ -328,13 +328,15 @@ void cmd_wait(char **arg_list, size_t arg_count, char *res_msg)
     return;
   }
 
-  while (duration_ms > 0 && run && net_connected) {
+  /* Commands also arrive over USB with no network up: waiting must not
+   * depend on the network, or press/wait/release collapses into one instant. */
+  while (duration_ms > 0 && run) {
     uint32_t delay_ms = duration_ms > 50 ? 50 : duration_ms;
     sceKernelDelayThread(delay_ms * 1000);
     duration_ms -= delay_ms;
   }
 
-  if (run && net_connected)
+  if (run)
     strcpy(res_msg, "Waited.\n");
 }
 
