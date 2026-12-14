@@ -167,21 +167,31 @@ class Vita:
     def __init__(self, port=None):
         kind = WindowsPort if os.name == 'nt' else UnixPort
         port = port or os.environ.get('VCUSB_PORT')
-        if not port:
-            ports = kind.find()
-            if not ports:
-                raise UsbError('Vita not found on USB')
-            port = ports[0]
+        ports = [port] if port else kind.find()
+        if not ports:
+            raise UsbError('Vita not found on USB')
+        # A port left behind by an earlier connection can still be listed
+        # (Windows keeps it while a program holds it open): try each one.
+        for i, port in enumerate(ports):
+            try:
+                self._open(kind, port, 8 if i == len(ports) - 1 else 2)
+                return
+            except UsbError:
+                if i == len(ports) - 1:
+                    raise
+
+    def _open(self, kind, port, attempts):
         self.name = port
         self.port = kind(port)
         self.sequence = int(time.time() * 1000) & 0xFFFFFF
         self.buffer = b''
-        for attempt in range(8):
+        for attempt in range(attempts):
             try:
                 self.request(PING, timeout=1.5)
                 return
             except UsbError:
-                if attempt == 7:
+                if attempt == attempts - 1:
+                    self.port.close()
                     raise
 
     def close(self):

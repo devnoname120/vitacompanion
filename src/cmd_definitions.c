@@ -141,6 +141,9 @@ void cmd_nosleep(char **arg_list, size_t arg_count, char *res_msg) {
 
 void cmd_launch(char **arg_list, size_t arg_count, char *res_msg) {
   char uri[32];
+  SceInt32 ids[8];
+  /* Another app open: the shell first asks to close it. */
+  int others = sceAppMgrGetRunningAppIdListForShell(ids, 8);
 
   snprintf(uri, 32, "psgm:play?titleid=%s", arg_list[1]);
 
@@ -150,10 +153,14 @@ void cmd_launch(char **arg_list, size_t arg_count, char *res_msg) {
     /* From the lock screen or another LiveArea the shell may stop on the
      * app's LiveArea ("Continue") instead of bringing it to the front, and
      * the shell ignores synthetic input there. Asking again once the app
-     * is running resumes it, like tapping Continue. */
-    sceKernelDelayThread(2500 * 1000);
-    sceAppMgrLaunchAppByUri(0x20000, uri);
-    strcpy(res_msg, "Launched.\n");
+     * is running resumes it, like tapping Continue. Never while another
+     * app is being closed for it: a second request in the middle of the
+     * switch fails the launch (C1-2569-2) and can take the system down. */
+    if (others == 0) {
+      sceKernelDelayThread(2500 * 1000);
+      sceAppMgrLaunchAppByUri(0x20000, uri);
+    }
+    strcpy(res_msg, others > 0 ? "Launched (close the open app to start it).\n" : "Launched.\n");
   }
 }
 
