@@ -1,6 +1,7 @@
 #include "reboot.h"
 
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/power.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <taihen.h>
@@ -56,6 +57,13 @@ int reboot_request(void)
     int result;
 
     watchdog_result = arm_reboot_watchdog();
+
+    // A cold reset restarts the whole system, kernel plugins included. The
+    // Shell export below only restarts the shell: plugins stay loaded, so a
+    // freshly installed one would not take effect.
+    result = scePowerRequestColdReset();
+    if (result >= 0)
+        return result;
 
     // VitaSDK does not expose the private Shell reboot export.
     result = taiGetModuleExportFunc("SceShellSvc", SHELL_UTIL_LIBRARY_NID,
