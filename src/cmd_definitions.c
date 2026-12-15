@@ -158,7 +158,10 @@ void cmd_launch(char **arg_list, size_t arg_count, char *res_msg) {
      * switch fails the launch (C1-2569-2) and can take the system down. */
     if (others == 0) {
       sceKernelDelayThread(2500 * 1000);
-      sceAppMgrLaunchAppByUri(0x20000, uri);
+      /* Only if it has not started by now: a second request while the app
+       * is starting fails it the same way. */
+      if (sceAppMgrGetRunningAppIdListForShell(ids, 8) == 0)
+        sceAppMgrLaunchAppByUri(0x20000, uri);
     }
     strcpy(res_msg, others > 0 ? "Launched (close the open app to start it).\n" : "Launched.\n");
   }
