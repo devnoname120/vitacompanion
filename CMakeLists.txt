@@ -64,6 +64,8 @@ add_library(ftpvita STATIC
 
 add_executable(vitacompanion_kernel
         kernel/main.c
+        kernel/panel.c
+        kernel/panel.h
         kernel/reboot.c
         kernel/reboot.h
         kernel/threadmgr_event_flag_list.S

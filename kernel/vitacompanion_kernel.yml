@@ -23,3 +23,4 @@ vitacompanion_kernel:
         - vitaCompanionKernelUsbRead
         - vitaCompanionKernelUsbWrite
         - vitaCompanionKernelGetPlayer2
+        - vitaCompanionKernelSetPanel

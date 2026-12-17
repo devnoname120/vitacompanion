@@ -2,6 +2,7 @@
 #include <vitacompanion_kernel.h>
 
 #include "touch_patch.h"
+#include "panel.h"
 #include "reboot.h"
 #include "usb.h"
 
@@ -112,6 +113,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         if (usb_input_lost)
         {
             usb_input_lost = 0;
+            vitacompanion_panel_request(1);
             clear_state();
         }
         buttons = button_state;
@@ -153,6 +155,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         }
         analog_was_active = analog_active;
 
+        vitacompanion_panel_update();
         ksceKernelDelayThread(CTRL_REFRESH_US);
     }
 
@@ -494,6 +497,12 @@ int vitaCompanionKernelReset(void)
     return 0;
 }
 
+int vitaCompanionKernelSetPanel(int on)
+{
+    vitacompanion_panel_request(on);
+    return 0;
+}
+
 int vitaCompanionKernelRequestReboot(void)
 {
     return vitacompanion_reboot_request_power_event();
@@ -536,7 +545,7 @@ int module_start(SceSize argc, const void *args)
 
     ctrl_thread_id = ksceKernelCreateThread(
         "vitacompanion_input_thread", ctrl_thread,
-        0x40, 0x1000, 0, 0, NULL);
+        0x40, 0x2000, 0, 0, NULL);
     if (ctrl_thread_id < 0)
     {
         vitacompanion_usb_term();

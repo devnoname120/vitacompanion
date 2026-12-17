@@ -142,6 +142,7 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `help`    | none                            | display the help screen      |
 | `launch`  | `<TITLEID>`                     | launch an application by id e.g. `launch VHBB00001` to launch the [Vita Homebrew Browser](https://github.com/devnoname120/vhbb) |
 | `nosleep` | `on`, `off` or `status`         | enable or disable automatic suspend prevention. This is enabled by default at boot |
+| `panel`   | `on` or `off`                   | turn only the panel (OLED or LCD) on or off. The app goes on running, for a game shown on another screen; `screen off` is the power button instead: it locks the console and stops the app. The power button turns the panel back on too |
 | `press`   | input target and values         | press a button, position a stick, or start/update a touch |
 | `promote` | `<directory>`                   | promote an extracted Vita application directory |
 | `quit`    | `<TITLEID>` or `all`            | quit an application by id, or all running applications |
@@ -170,7 +171,9 @@ release cross
 
 Supported button names are `select`, `start`, `up`, `right`, `down`, `left`,
 `l`, `r`, `l1`, `r1`, `l2`, `r2`, `l3`, `r3`, `triangle`, `circle`, `cross`
-(`x` is an alias), `square`, and `ps`.
+(`x` is an alias), `square`, and `ps`. The shoulder buttons of the console are
+`l1` and `r1`; `l` and `r` are the same as `l2` and `r2`, which only a pad has
+and most apps do not read.
 
 Prefix a button with `p2-` (`press p2-cross`) to press it for a second player.
 A handheld Vita has no controller port to emulate for it, so these buttons

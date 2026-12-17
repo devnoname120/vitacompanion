@@ -1,6 +1,8 @@
 #include "cmd_definitions.h"
 #include "input.h"
 #include "nosleep.h"
+
+#include <vitacompanion_kernel.h>
 #include "parser.h"
 #include "promote.h"
 #include "reboot.h"
@@ -35,6 +37,7 @@ const cmd_definition cmd_definitions[] = {
     {.name = "quit", .description = "Quit an app by Title ID, or all apps", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_quit},
     {.name = "reboot", .description = "Reboot the console", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_reboot},
     {.name = "release", .description = "Release a synthetic input", .min_arg_count = 1, .max_arg_count = 2, .validator = &validate_release, .executor = &cmd_release},
+    {.name = "panel", .description = "Turn only the panel on or off: the app goes on", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_panel},
     {.name = "screen", .description = "Turn the screen on or off", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
     {.name = "uninstall", .description = "Uninstall an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_uninstall},
     {.name = "usb", .description = "Control the USB connection: on, off, auto, manual, video or status", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_usb},
@@ -242,6 +245,17 @@ void cmd_uninstall(char **arg_list, size_t arg_count, char *res_msg) {
         "Error: Could not uninstall app (0x%08X).\n",
         (uint32_t)result);
       break;
+  }
+}
+
+void cmd_panel(char **arg_list, size_t arg_count, char *res_msg) {
+  char *state = arg_list[1];
+
+  if (!strcmp(state, "on") || !strcmp(state, "off")) {
+    vitaCompanionKernelSetPanel(state[1] == 'n');
+    snprintf(res_msg, CMD_RESPONSE_MAX, "Turning panel %s...\n", state);
+  } else {
+    strcpy(res_msg, "Error: param should be 'on' or 'off'\n");
   }
 }
 

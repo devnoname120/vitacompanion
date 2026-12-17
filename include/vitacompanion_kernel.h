@@ -13,6 +13,7 @@ int vitaCompanionKernelGetPlayer2(void);
 int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active);
 int vitaCompanionKernelSetTouch(int port, int slot_and_active, int x, int y);
 int vitaCompanionKernelReset(void);
+int vitaCompanionKernelSetPanel(int on);
 int vitaCompanionKernelRequestReboot(void);
 int vitaCompanionKernelForceReboot(void);
 
