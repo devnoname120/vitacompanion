@@ -98,6 +98,7 @@ static int ctrl_thread(unsigned int args, void *argp)
 {
     uint32_t last_buttons = 0;
     int analog_was_active = 0;
+    int pc_was_there = 0;
 
     (void)args;
     (void)argp;
@@ -108,6 +109,12 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_state left;
         analog_state right;
         int analog_active;
+        int pc_is_there = vitacompanion_usb_connected();
+
+        /* With vitastream owning the port there is no detach call here. */
+        if (pc_was_there && !pc_is_there)
+            usb_input_lost = 1;
+        pc_was_there = pc_is_there;
 
         state_lock();
         if (usb_input_lost)

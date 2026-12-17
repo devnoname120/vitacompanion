@@ -369,6 +369,11 @@ static int is_connected(void)
     return shared ? shared_connected() : connected;
 }
 
+int vitacompanion_usb_connected(void)
+{
+    return active && is_connected();
+}
+
 static int use_vitastream(void)
 {
     int (*get_endpoints)(SceUdcdEndpoint **out, SceUdcdEndpoint **in);
