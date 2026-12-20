@@ -2,10 +2,13 @@
 #include <vitacompanion_kernel.h>
 
 #include "touch_patch.h"
+#include "panel.h"
 #include "reboot.h"
 #include "recording.h"
+#include "usb.h"
 
 #include <psp2kern/ctrl.h>
+#include <psp2kern/kernel/cpu.h>
 #include <psp2kern/kernel/modulemgr.h>
 #include <psp2kern/kernel/suspend.h>
 #include <psp2kern/kernel/sysmem/data_transfers.h>
@@ -40,6 +43,7 @@ static SceUID record_touch_pid[2] = {-1, -1};
 static uint64_t record_touch_timestamp[2];
 static recording_clock record_touch_clock[2];
 static uint32_t button_state;
+static uint32_t button_state_p2; /* second player: read by apps with vitaCompanionKernelGetPlayer2 */
 static analog_state analog_states[2];
 static vitacompanion_touch_point
     touch_states[2][VITACOMPANION_TOUCH_SLOTS];
@@ -71,6 +75,7 @@ static void clear_state(void)
     int slot;
 
     button_state = 0;
+    button_state_p2 = 0;
     for (port = 0; port < 2; ++port)
     {
         analog_states[port].active = 0;
@@ -207,6 +212,7 @@ static int ctrl_thread(unsigned int args, void *argp)
 {
     uint32_t last_buttons = 0;
     int analog_was_active = 0;
+    int pc_was_there = 0;
 
     (void)args;
     (void)argp;
@@ -217,9 +223,21 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_state left;
         analog_state right;
         int analog_active;
+        int pc_is_there = vitacompanion_usb_connected();
+
+        /* With vitastream owning the port there is no detach call here. */
+        if (pc_was_there && !pc_is_there)
+            usb_input_lost = 1;
+        pc_was_there = pc_is_there;
 
         poll_recording();
         state_lock();
+        if (usb_input_lost)
+        {
+            usb_input_lost = 0;
+            vitacompanion_panel_request(1);
+            clear_state();
+        }
         buttons = button_state;
         left = analog_states[VITACOMPANION_STICK_LEFT];
         right = analog_states[VITACOMPANION_STICK_RIGHT];
@@ -259,6 +277,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         }
         analog_was_active = analog_active;
 
+        vitacompanion_panel_update();
         ksceKernelDelayThread(CTRL_REFRESH_US);
     }
 
@@ -523,22 +542,42 @@ int vitaCompanionKernelGetApiVersion(void)
 
 int vitaCompanionKernelSetButtons(uint32_t buttons, int pressed)
 {
+    /* VITACOMPANION_BUTTON_P2 marks buttons of the second player. */
+    uint32_t *state = (buttons & VITACOMPANION_BUTTON_P2) ? &button_state_p2 : &button_state;
+    uint32_t sys;
+
+    buttons &= ~VITACOMPANION_BUTTON_P2;
+    ENTER_SYSCALL(sys);
     state_lock();
     if (pressed)
-        button_state |= buttons;
+        *state |= buttons;
     else
-        button_state &= ~buttons;
+        *state &= ~buttons;
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
+}
+
+/* The second player's buttons (SCE_CTRL_* bits). A handheld Vita has no
+ * controller port 1 to emulate (only PS TV mode does), so apps that support
+ * a second player ask for it here. */
+int vitaCompanionKernelGetPlayer2(void)
+{
+    /* One aligned 32-bit read: no lock and no kernel call, so a game can ask
+     * every frame without entering the syscall stack. */
+    return (int)*(volatile uint32_t *)&button_state_p2;
 }
 
 int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active)
 {
+    uint32_t sys;
+
     if (stick < VITACOMPANION_STICK_LEFT ||
         stick > VITACOMPANION_STICK_RIGHT ||
         x < 0 || x > 255 || y < 0 || y > 255)
         return -1;
 
+    ENTER_SYSCALL(sys);
     state_lock();
     analog_states[stick].active = active != 0;
     analog_states[stick].x = active
@@ -546,6 +585,7 @@ int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active)
     analog_states[stick].y = active
         ? (uint8_t)y : VITACOMPANION_ANALOG_CENTER;
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
@@ -553,6 +593,7 @@ int vitaCompanionKernelSetTouch(int port, int slot_and_active, int x, int y)
 {
     int slot = slot_and_active & 0xff;
     int active = (slot_and_active & VITACOMPANION_TOUCH_ACTIVE_FLAG) != 0;
+    uint32_t sys;
 
     if (port < VITACOMPANION_TOUCH_FRONT ||
         port > VITACOMPANION_TOUCH_REAR ||
@@ -563,19 +604,31 @@ int vitaCompanionKernelSetTouch(int port, int slot_and_active, int x, int y)
         y < 0 || y > VITACOMPANION_TOUCH_MAX_Y)
         return -1;
 
+    ENTER_SYSCALL(sys);
     state_lock();
     touch_states[port][slot].active = active != 0;
     touch_states[port][slot].x = (uint16_t)x;
     touch_states[port][slot].y = (uint16_t)y;
     state_unlock();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
 int vitaCompanionKernelReset(void)
 {
+    uint32_t sys;
+
+    ENTER_SYSCALL(sys);
     state_lock();
     clear_state();
     state_unlock();
+    EXIT_SYSCALL(sys);
+    return 0;
+}
+
+int vitaCompanionKernelSetPanel(int on)
+{
+    vitacompanion_panel_request(on);
     return 0;
 }
 
@@ -656,11 +709,21 @@ int module_start(SceSize argc, const void *args)
         return SCE_KERNEL_START_FAILED;
     }
 
+    result = vitacompanion_usb_init();
+    if (result < 0)
+    {
+        release_touch_hooks();
+        ksceKernelDeleteMutex(state_mutex);
+        state_mutex = -1;
+        return SCE_KERNEL_START_FAILED;
+    }
+
     ctrl_thread_id = ksceKernelCreateThread(
         "vitacompanion_input_thread", ctrl_thread,
-        0x40, 0x1000, 0, 0, NULL);
+        0x40, 0x2000, 0, 0, NULL);
     if (ctrl_thread_id < 0)
     {
+        vitacompanion_usb_term();
         release_touch_hooks();
         ksceKernelDeleteMutex(state_mutex);
         state_mutex = -1;
@@ -674,6 +737,7 @@ int module_start(SceSize argc, const void *args)
         ctrl_thread_running = 0;
         ksceKernelDeleteThread(ctrl_thread_id);
         ctrl_thread_id = -1;
+        vitacompanion_usb_term();
         release_touch_hooks();
         ksceKernelDeleteMutex(state_mutex);
         state_mutex = -1;
@@ -687,6 +751,8 @@ int module_stop(SceSize argc, const void *args)
 {
     (void)argc;
     (void)args;
+
+    vitacompanion_usb_term();
 
     state_lock();
     clear_state();

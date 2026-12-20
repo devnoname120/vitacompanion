@@ -109,6 +109,12 @@ class CommandFeatureTests(unittest.TestCase):
                 (void)name;
                 return 0;
             }
+            int sceAppMgrGetRunningAppIdListForShell(int32_t *ids, int count)
+            {
+                (void)ids;
+                (void)count;
+                return 0;
+            }
             int sceAppMgrLaunchAppByUri(int flags, const char *uri)
             {
                 (void)flags;
@@ -117,6 +123,17 @@ class CommandFeatureTests(unittest.TestCase):
             }
             int scePowerRequestDisplayOn(void) { return 0; }
             int scePowerRequestDisplayOff(void) { return 0; }
+            int vitaCompanionKernelSetPanel(int on)
+            {
+                (void)on;
+                return 0;
+            }
+            void cmd_usb(char **arg_list, size_t arg_count, char *res_msg)
+            {
+                (void)arg_list;
+                (void)arg_count;
+                strcpy(res_msg, "USB stub.\n");
+            }
             int sceKernelDelayThread(unsigned int delay)
             {
                 (void)delay;
@@ -201,9 +218,11 @@ class CommandFeatureTests(unittest.TestCase):
                     "reboot    \t\tReboot the console\n"
                     "record    \t\tStart or stop input recording\n"
                     "release   \t\tRelease a synthetic input\n"
+                    "panel     \t\tTurn only the panel on or off: the app goes on\n"
                     "screen    \t\tTurn the screen on or off\n"
                     "screenshot\t\tRequest a native screenshot\n"
                     "uninstall \t\tUninstall an app by Title ID\n"
+                    "usb       \t\tControl the USB connection: on, off, auto, manual, video or status\n"
                     "version   \t\tDisplay the Vita Companion version\n"
                     "wait      \t\tWait for a duration such as 100ms or 3s\n";
 
@@ -250,8 +269,11 @@ class CommandFeatureTests(unittest.TestCase):
                 "vitasdk.h": r"""
                     #ifndef TEST_VITASDK_H
                     #define TEST_VITASDK_H
+                    #include <stdint.h>
+                    typedef int32_t SceInt32;
                     int sceAppMgrDestroyOtherApp(void);
                     int sceAppMgrDestroyAppByName(const char *name);
+                    int sceAppMgrGetRunningAppIdListForShell(int32_t *ids, int count);
                     int sceAppMgrLaunchAppByUri(int flags,
                         const char *uri);
                     int scePowerRequestDisplayOn(void);

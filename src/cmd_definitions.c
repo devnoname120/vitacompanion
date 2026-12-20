@@ -1,12 +1,15 @@
 #include "cmd_definitions.h"
 #include "input.h"
 #include "nosleep.h"
+
+#include <vitacompanion_kernel.h>
 #include "parser.h"
 #include "promote.h"
 #include "reboot.h"
 #include "screenshot.h"
 #include "record.h"
 #include "command_limits.h"
+#include "usb.h"
 #include "version.h"
 #include <stdarg.h>
 #include <stdbool.h>
@@ -39,9 +42,11 @@ const cmd_definition cmd_definitions[] = {
     {.name = "reboot", .description = "Reboot the console", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_reboot},
     {.name = "record", .description = "Start or stop input recording", .min_arg_count = 1, .max_arg_count = 1, .validator = &validate_record, .executor = &cmd_record},
     {.name = "release", .description = "Release a synthetic input", .min_arg_count = 1, .max_arg_count = 2, .validator = &validate_release, .executor = &cmd_release},
+    {.name = "panel", .description = "Turn only the panel on or off: the app goes on", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_panel},
     {.name = "screen", .description = "Turn the screen on or off", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
     {.name = "screenshot", .description = "Request a native screenshot", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_screenshot},
     {.name = "uninstall", .description = "Uninstall an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_uninstall},
+    {.name = "usb", .description = "Control the USB connection: on, off, auto, manual, video or status", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_usb},
     {.name = "version", .description = "Display the Vita Companion version", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_version},
     {.name = "wait", .description = "Wait for a duration such as 100ms or 3s", .min_arg_count = 1, .max_arg_count = 1, .validator = &validate_wait, .executor = &cmd_wait}
 };
@@ -145,13 +150,29 @@ void cmd_nosleep(char **arg_list, size_t arg_count, char *res_msg) {
 
 void cmd_launch(char **arg_list, size_t arg_count, char *res_msg) {
   char uri[32];
+  SceInt32 ids[8];
+  /* Another app open: the shell first asks to close it. */
+  int others = sceAppMgrGetRunningAppIdListForShell(ids, 8);
 
   snprintf(uri, 32, "psgm:play?titleid=%s", arg_list[1]);
 
   if (sceAppMgrLaunchAppByUri(0x20000, uri) < 0) {
     strcpy(res_msg, "Error: cannot launch the app. Is the TITLEID correct?\n");
   } else {
-    strcpy(res_msg, "Launched.\n");
+    /* From the lock screen or another LiveArea the shell may stop on the
+     * app's LiveArea ("Continue") instead of bringing it to the front, and
+     * the shell ignores synthetic input there. Asking again once the app
+     * is running resumes it, like tapping Continue. Never while another
+     * app is being closed for it: a second request in the middle of the
+     * switch fails the launch (C1-2569-2) and can take the system down. */
+    if (others == 0) {
+      sceKernelDelayThread(2500 * 1000);
+      /* Only if it has not started by now: a second request while the app
+       * is starting fails it the same way. */
+      if (sceAppMgrGetRunningAppIdListForShell(ids, 8) == 0)
+        sceAppMgrLaunchAppByUri(0x20000, uri);
+    }
+    strcpy(res_msg, others > 0 ? "Launched (close the open app to start it).\n" : "Launched.\n");
   }
 }
 
@@ -275,6 +296,17 @@ void cmd_record(char **arg_list, size_t arg_count, char *res_msg) {
     strcpy(res_msg, "Error: Recording could not be represented as a complete replay.\n");
 }
 
+void cmd_panel(char **arg_list, size_t arg_count, char *res_msg) {
+  char *state = arg_list[1];
+
+  if (!strcmp(state, "on") || !strcmp(state, "off")) {
+    vitaCompanionKernelSetPanel(state[1] == 'n');
+    snprintf(res_msg, CMD_RESPONSE_MAX, "Turning panel %s...\n", state);
+  } else {
+    strcpy(res_msg, "Error: param should be 'on' or 'off'\n");
+  }
+}
+
 void cmd_screen(char **arg_list, size_t arg_count, char *res_msg) {
   char *state = arg_list[1];
 
@@ -374,13 +406,15 @@ void cmd_wait(char **arg_list, size_t arg_count, char *res_msg)
     return;
   }
 
-  while (duration_ms > 0 && run && net_connected) {
+  /* Commands also arrive over USB with no network up: waiting must not
+   * depend on the network, or press/wait/release collapses into one instant. */
+  while (duration_ms > 0 && run) {
     uint32_t delay_ms = duration_ms > 50 ? 50 : duration_ms;
     sceKernelDelayThread(delay_ms * 1000);
     duration_ms -= delay_ms;
   }
 
-  if (run && net_connected)
+  if (run)
     strcpy(res_msg, "Waited.\n");
 }
 

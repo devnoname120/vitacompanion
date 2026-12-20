@@ -19,3 +19,10 @@ vitacompanion_kernel:
         - vitaCompanionKernelForceReboot
         - vitaCompanionKernelRecordStart
         - vitaCompanionKernelRecordStop
+        - vitaCompanionKernelUsbStart
+        - vitaCompanionKernelUsbStop
+        - vitaCompanionKernelUsbState
+        - vitaCompanionKernelUsbRead
+        - vitaCompanionKernelUsbWrite
+        - vitaCompanionKernelGetPlayer2
+        - vitaCompanionKernelSetPanel

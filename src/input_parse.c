@@ -62,12 +62,19 @@ static int parse_uint(const char *value, unsigned int maximum,
 static int parse_button(const char *name, uint32_t *mask)
 {
     size_t i;
+    uint32_t player = 0;
+
+    if (strncmp(name, "p2-", 3) == 0)
+    {
+        name += 3;
+        player = VITACOMPANION_BUTTON_P2;
+    }
 
     for (i = 0; i < sizeof(button_names) / sizeof(button_names[0]); ++i)
     {
         if (strcmp(name, button_names[i].name) == 0)
         {
-            *mask = button_names[i].mask;
+            *mask = button_names[i].mask | player;
             return 0;
         }
     }
