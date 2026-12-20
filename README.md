@@ -145,13 +145,76 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `promote` | `<directory>`                   | promote an extracted Vita application directory |
 | `quit`    | `<TITLEID>` or `all`            | quit an application by id, or all running applications |
 | `reboot`  | none                            | reboot the console           |
+| `record`  | `start` or `stop`                | record buttons, sticks, and touch input for replay |
 | `release` | input target                    | release one input or all synthetic input |
-| `screen`    | `on` or `off`                   | turn screen on or off        |
-| `uninstall` | `<TITLEID>`                     | uninstall an application by id |
-| `version`   | none                            | display the loaded Vita Companion module version |
+| `screen`     | `on` or `off`                   | turn screen on or off        |
+| `screenshot` | none                            | request a native screenshot without simulating buttons |
+| `uninstall`  | `<TITLEID>`                     | uninstall an application by id |
+| `version`    | none                            | display the loaded Vita Companion module version |
 | `wait`    | duration ending in `ms` or `s`  | wait before executing the next chained command |
 
 `wait` accepts integer durations such as `wait 1000ms` and `wait 3s`.
+
+### Screenshots
+
+```
+echo screenshot | nc IP_TO_PSVITA 1338
+```
+
+`screenshot` queues SceShell's native capture on its main thread. It does not
+press PS/Home or START, suspend the game, or call the capture callback from the
+network thread. The response `Screenshot requested.` acknowledges the request;
+encoding and gallery storage happen asynchronously. Normal system screenshot
+restrictions still apply. Find the result in Photos or under
+`ux0:/picture/SCREENSHOT/` over FTP. Screenshot plugins can change the format or
+destination.
+
+The dispatcher is identified from its Thumb instructions and the
+`ScreenShotCapture` event name, rather than SDK NIDs or firmware offsets. The
+resolver was checked against all 41 available 3.60–3.74 retail, devkit, testkit,
+internal/debug, and no-watermark images. An absent or ambiguous match returns
+an error without calling a guessed address. This is static compatibility
+validation, not a claim of execution on every hardware/firmware combination.
+
+### Input recording
+
+Start recording, perform the inputs on the Vita, then stop and save the response:
+
+```bash
+echo 'record start' | nc IP_TO_PSVITA 1338
+echo 'record stop' | nc IP_TO_PSVITA 1338 > replay.txt
+nc IP_TO_PSVITA 1338 < replay.txt
+```
+
+A successful `record stop` returns only a newline-terminated command chain,
+with no heading or success message, for example:
+
+```
+release all; wait 100ms; press cross; wait 250ms; release cross; wait 50ms; release all;
+```
+
+The chain preserves the leading idle time, each input change, and the time
+between the last change and stopping. It starts and ends with `release all`
+so replay does not leave synthetic controls held. Release real controls before
+replaying. Button/stick state is sampled by the kernel every 8 ms; touch
+changes are observed in the foreground input process's existing touch-read
+hooks before synthetic touches are added. Background readers are excluded so
+their filtered empty frames cannot become false releases. Consequently touch
+capture follows the application's reads, and
+timings have millisecond resolution and are not cycle-accurate. Buffered touch
+reads preserve their sample spacing and are merged with control events in
+timestamp order. Touch IDs retain stable replay slots when report order changes.
+Both sticks and both touch panels are supported.
+
+Recordings are bounded to 1024 input changes and the existing four touch slots
+per panel. An overflow or unsupported touch state makes `record stop` return
+an explicit error instead of an incomplete replay. Stopping without starting,
+or starting twice, also returns an error. The command server accepts up to
+64 KiB and 2304 commands per request so a successful recording can be sent back
+unchanged. Large request/response and parsing buffers are allocated on the heap.
+
+Recording requires the matching updated `vitacompanion_kernel.skprx` and
+`vitacompanion.suprx`; replace both and reboot before using it.
 
 `promote` accepts only an extracted application directory, for example
 `promote ux0:data/my-homebrew`. It does not extract or install VPK files. If

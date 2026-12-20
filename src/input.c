@@ -3,6 +3,7 @@
 #include <vitacompanion_kernel.h>
 
 #include <stdbool.h>
+#include <stddef.h>
 
 static bool input_ready;
 
@@ -19,7 +20,10 @@ int input_start(void)
 void input_end(void)
 {
     if (input_ready)
+    {
+        vitaCompanionKernelRecordStop(NULL, 0);
         vitaCompanionKernelReset();
+    }
     input_ready = false;
 }
 

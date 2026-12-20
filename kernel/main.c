@@ -3,6 +3,7 @@
 
 #include "touch_patch.h"
 #include "reboot.h"
+#include "recording.h"
 
 #include <psp2kern/ctrl.h>
 #include <psp2kern/kernel/modulemgr.h>
@@ -20,6 +21,8 @@
 #define SCE_TOUCH_READ_REGION_EXT_NID 0x9F0ACAF9
 #define USER_BUTTON_MASK 0x0000FFFF
 
+int vitacompanion_ctrl_get_active_process(SceUID *pid);
+
 typedef struct {
     int active;
     uint8_t x;
@@ -29,6 +32,13 @@ typedef struct {
 static SceUID state_mutex = -1;
 static SceUID ctrl_thread_id = -1;
 static volatile int ctrl_thread_running;
+static volatile int record_requested;
+static volatile int record_poll_state;
+static int record_saved_mode;
+static recording_state recorded;
+static SceUID record_touch_pid[2] = {-1, -1};
+static uint64_t record_touch_timestamp[2];
+static recording_clock record_touch_clock[2];
 static uint32_t button_state;
 static analog_state analog_states[2];
 static vitacompanion_touch_point
@@ -89,6 +99,110 @@ static void reset_ctrl_emulation(void)
         VITACOMPANION_ANALOG_CENTER, VITACOMPANION_ANALOG_CENTER, 0);
 }
 
+static void poll_recording(void)
+{
+    SceCtrlData pad;
+    uint8_t sticks[4];
+    int result;
+
+    if (record_requested != 1) {
+        if (record_poll_state == 1) {
+            int mode;
+            if (ksceCtrlGetSamplingMode(&mode) >= 0 &&
+                mode == SCE_CTRL_MODE_ANALOG_WIDE)
+                ksceCtrlSetSamplingMode(record_saved_mode);
+        }
+        record_poll_state = 0;
+        return;
+    }
+    if (record_poll_state == 0) {
+        result = ksceCtrlGetSamplingMode(&record_saved_mode);
+        if (result >= 0)
+            result = ksceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG_WIDE);
+        state_lock();
+        if (result < 0) {
+            record_poll_state = VITACOMPANION_RECORD_ERROR_INPUT;
+            record_requested = 0;
+            state_unlock();
+            return;
+        }
+        recording_begin(&recorded, (uint64_t)ksceKernelGetSystemTimeWide());
+        record_touch_pid[0] = record_touch_pid[1] = -1;
+        record_touch_timestamp[0] = record_touch_timestamp[1] = 0;
+        record_poll_state = 1;
+        state_unlock();
+    }
+    result = ksceCtrlPeekBufferPositive(0, &pad, 1);
+    state_lock();
+    if (record_requested == 1 && record_poll_state == 1) {
+        if (result < 1)
+            recorded.output.error = VITACOMPANION_RECORD_ERROR_INPUT;
+        else {
+            sticks[0] = pad.lx;
+            sticks[1] = pad.ly;
+            sticks[2] = pad.rx;
+            sticks[3] = pad.ry;
+            recording_control(&recorded,
+                (uint64_t)ksceKernelGetSystemTimeWide(), pad.buttons, sticks);
+        }
+    }
+    state_unlock();
+}
+
+static void record_touch_samples(unsigned int port,
+    const SceTouchData *data, unsigned int count)
+{
+    recording_contact contacts[VITACOMPANION_TOUCH_SLOTS];
+    unsigned int i, j;
+    uint64_t now_us;
+    SceUID pid;
+    SceUID active_pid;
+
+    if (record_requested != 1 || record_poll_state != 1 || port > 1 ||
+        !data || count > TOUCH_EXT_MAX_BUFFERS)
+        return;
+    pid = ksceKernelGetProcessId();
+    if (vitacompanion_ctrl_get_active_process(&active_pid) < 0 || pid != active_pid)
+        return;
+    state_lock();
+    now_us = (uint64_t)ksceKernelGetSystemTimeWide();
+    for (i = 0; record_requested == 1 && i < count; ++i) {
+        const SceTouchData *sample = &data[i];
+        uint64_t sample_us;
+
+        /* Only the foreground input process is observed. Background readers
+         * can receive empty, filtered copies of the very same touch frame. */
+        if (pid != record_touch_pid[port]) {
+            if (!sample->reportNum)
+                continue;
+            record_touch_pid[port] = pid;
+            record_touch_timestamp[port] = 0;
+            record_touch_clock[port].sample_us = data[count - 1].timeStamp;
+            record_touch_clock[port].system_us = now_us;
+        }
+        if (sample->timeStamp <= record_touch_timestamp[port])
+            continue;
+        record_touch_timestamp[port] = sample->timeStamp;
+        sample_us = recording_sample_time(&record_touch_clock[port],
+            sample->timeStamp, now_us);
+        if (sample_us < recorded.start_us)
+            continue;
+        if (sample->reportNum > VITACOMPANION_TOUCH_SLOTS) {
+            recorded.output.error = VITACOMPANION_RECORD_ERROR_INPUT;
+            break;
+        }
+        for (j = 0; j < sample->reportNum; ++j) {
+            contacts[j].active = 1;
+            contacts[j].id = sample->report[j].id;
+            contacts[j].x = (uint16_t)sample->report[j].x;
+            contacts[j].y = (uint16_t)sample->report[j].y;
+        }
+        recording_touch(&recorded, sample_us, port,
+            contacts, sample->reportNum);
+    }
+    state_unlock();
+}
+
 static int ctrl_thread(unsigned int args, void *argp)
 {
     uint32_t last_buttons = 0;
@@ -104,6 +218,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_state right;
         int analog_active;
 
+        poll_recording();
         state_lock();
         buttons = button_state;
         left = analog_states[VITACOMPANION_STICK_LEFT];
@@ -147,6 +262,8 @@ static int ctrl_thread(unsigned int args, void *argp)
         ksceKernelDelayThread(CTRL_REFRESH_US);
     }
 
+    record_requested = 0;
+    poll_recording();
     reset_ctrl_emulation();
     ksceKernelExitDeleteThread(0);
     return 0;
@@ -178,6 +295,7 @@ static unsigned int patch_touch_data(unsigned int port, SceTouchData *data,
     vitacompanion_touch_point points[VITACOMPANION_TOUCH_SLOTS];
     unsigned int injected;
 
+    record_touch_samples(port, data, count);
     if (!snapshot_touch_points(port, points))
         return 0;
 
@@ -195,8 +313,10 @@ static unsigned int patch_user_touch_data(unsigned int port,
     unsigned int buffer_index;
     unsigned int injected = 0;
 
-    if (!user_data || count == 0 || count > TOUCH_EXT_MAX_BUFFERS ||
-        !snapshot_touch_points(port, points))
+    if (!user_data || count == 0 || count > TOUCH_EXT_MAX_BUFFERS)
+        return 0;
+
+    if (!snapshot_touch_points(port, points) && !record_requested)
         return 0;
 
     for (buffer_index = 0; buffer_index < count; ++buffer_index)
@@ -207,6 +327,8 @@ static unsigned int patch_user_touch_data(unsigned int port,
         if (ksceKernelCopyFromUser(
                 &sample, user_sample, sizeof(sample)) < 0)
             break;
+
+        record_touch_samples(port, &sample, 1);
 
         sample_injected = vitacompanion_patch_touch_data(
             port, &sample, 1, points);
@@ -465,6 +587,52 @@ int vitaCompanionKernelRequestReboot(void)
 int vitaCompanionKernelForceReboot(void)
 {
     return vitacompanion_reboot_force_syscon();
+}
+
+int vitaCompanionKernelRecordStart(void)
+{
+    unsigned int waited;
+    int result;
+
+    state_lock();
+    if (record_requested || record_poll_state != 0) {
+        state_unlock();
+        return VITACOMPANION_RECORD_ERROR_BUSY;
+    }
+    record_requested = 1;
+    state_unlock();
+    for (waited = 0; waited < 500 && record_poll_state == 0; ++waited)
+        ksceKernelDelayThread(1000);
+    state_lock();
+    result = record_poll_state == 1 ? 0 : VITACOMPANION_RECORD_ERROR_INPUT;
+    if (result < 0)
+        record_requested = 0;
+    state_unlock();
+    return result;
+}
+
+int vitaCompanionKernelRecordStop(void *output, uint32_t capacity)
+{
+    int result;
+
+    if (output && capacity < sizeof(recorded.output))
+        return VITACOMPANION_RECORD_ERROR_INPUT;
+    state_lock();
+    if (record_requested != 1 || record_poll_state != 1) {
+        state_unlock();
+        return VITACOMPANION_RECORD_ERROR_INACTIVE;
+    }
+    recording_finish(&recorded, (uint64_t)ksceKernelGetSystemTimeWide());
+    record_requested = 2;
+    state_unlock();
+    while (record_poll_state == 1)
+        ksceKernelDelayThread(1000);
+    state_lock();
+    result = output ? ksceKernelCopyToUser(output,
+        &recorded.output, sizeof(recorded.output)) : 0;
+    record_requested = 0;
+    state_unlock();
+    return result;
 }
 
 int module_start(SceSize argc, const void *args)

@@ -1,10 +1,11 @@
 #include "cmd.h"
 
-#include "cmd_definitions.h"
-#include "parser.h"
+#include "command_limits.h"
 
 #include <psp2/kernel/modulemgr.h>
 #include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
 #include <vitasdk.h>
 
 #ifndef CMD_PORT
@@ -14,10 +15,6 @@
 #if CMD_PORT < 1 || CMD_PORT > 65535
 #error CMD_PORT must be between 1 and 65535
 #endif
-#define ARG_MAX (20)
-#define CMD_MAX (32)
-#define CMD_REQUEST_MAX (2048)
-#define CMD_RES_MAX (8192)
 #define CMD_IO_TIMEOUT_US (15 * 1000 * 1000)
 #define CMD_START_TIMEOUT_MS 5000
 
@@ -30,12 +27,6 @@ static int loader_sockfd = -1;
 static int loader_client_sockfd = -1;
 static volatile int loader_stopping;
 static volatile int loader_start_state;
-
-typedef struct {
-    const cmd_definition* definition;
-    char* args[ARG_MAX];
-    size_t arg_count;
-} parsed_command;
 
 static int cmd_send_all(int socket, const char* message)
 {
@@ -80,83 +71,6 @@ static int cmd_receive_request(int socket, char* request,
     return (int)used;
 }
 
-static void response_append(char* response, const char* addition)
-{
-    size_t used = strlen(response);
-    size_t available;
-
-    if (used >= CMD_RES_MAX - 1)
-        return;
-
-    available = CMD_RES_MAX - used - 1;
-    strncat(response, addition, available);
-}
-
-void cmd_handle(char* cmd, unsigned int cmd_size, char* res_msg)
-{
-    char* command_strings[CMD_MAX] = {0};
-    parsed_command commands[CMD_MAX] = {0};
-    size_t command_count = 0;
-    size_t command_index;
-
-    res_msg[0] = '\0';
-    if (!parse_cmd_chain(cmd, cmd_size, command_strings, CMD_MAX,
-        &command_count))
-    {
-        strcpy(res_msg, "Error: Too many chained commands.\n");
-        return;
-    }
-
-    if (command_count == 0)
-    {
-        strcpy(res_msg, "Error: Empty command.\n");
-        return;
-    }
-
-    for (command_index = 0; command_index < command_count; ++command_index)
-    {
-        parsed_command* parsed = &commands[command_index];
-
-        parsed->arg_count = parse_cmd(command_strings[command_index],
-            strlen(command_strings[command_index]), parsed->args, ARG_MAX);
-        if (parsed->arg_count == 0)
-        {
-            strcpy(res_msg, "Error: Empty command.\n");
-            return;
-        }
-
-        parsed->definition = cmd_get_definition(parsed->args[0]);
-        if (parsed->definition == NULL)
-        {
-            strcpy(res_msg, "Error: Unknown command.\n");
-            return;
-        }
-
-        if (parsed->arg_count - 1 <
-                parsed->definition->min_arg_count ||
-            parsed->arg_count - 1 >
-                parsed->definition->max_arg_count)
-        {
-            strcpy(res_msg, "Error: Incorrect number of arguments.\n");
-            return;
-        }
-
-        if (parsed->definition->validator &&
-            !parsed->definition->validator(parsed->args,
-                parsed->arg_count, res_msg))
-            return;
-    }
-
-    for (command_index = 0; command_index < command_count; ++command_index)
-    {
-        char command_response[2048] = {0};
-        parsed_command* parsed = &commands[command_index];
-
-        parsed->definition->executor(
-            parsed->args, parsed->arg_count, command_response);
-        response_append(res_msg, command_response);
-    }
-}
 
 int cmd_thread(unsigned int args, void* argp)
 {
@@ -193,8 +107,8 @@ int cmd_thread(unsigned int args, void* argp)
         if (client_sockfd >= 0)
         {
             int timeout_us = CMD_IO_TIMEOUT_US;
-            char cmd[CMD_REQUEST_MAX + 1] = { 0 };
-            char res_msg[CMD_RES_MAX] = { 0 };
+            char *cmd = calloc(CMD_REQUEST_MAX + 1, 1);
+            char *res_msg = calloc(CMD_RES_MAX, 1);
             int size;
 
             sceNetSetsockopt(client_sockfd, SCE_NET_SOL_SOCKET,
@@ -207,13 +121,15 @@ int cmd_thread(unsigned int args, void* argp)
             {
                 sceKernelUnlockMutex(loader_client_mtx, 1);
                 sceNetSocketClose(client_sockfd);
+                free(res_msg);
+                free(cmd);
                 break;
             }
             loader_client_sockfd = client_sockfd;
             sceKernelUnlockMutex(loader_client_mtx, 1);
 
-            size = cmd_receive_request(
-                client_sockfd, cmd, CMD_REQUEST_MAX);
+            size = cmd && res_msg ? cmd_receive_request(
+                client_sockfd, cmd, CMD_REQUEST_MAX) : 0;
 
             if (size > 0)
             {
@@ -226,13 +142,17 @@ int cmd_thread(unsigned int args, void* argp)
                     cmd_handle(cmd, (unsigned int)size, res_msg);
             }
 
-            if (res_msg[0] != '\0')
+            if (res_msg && res_msg[0] != '\0')
                 cmd_send_all(client_sockfd, res_msg);
+            if (!cmd || !res_msg)
+                cmd_send_all(client_sockfd, "Error: Not enough memory to receive command.\n");
 
             sceKernelLockMutex(loader_client_mtx, 1, NULL);
             loader_client_sockfd = -1;
             sceKernelUnlockMutex(loader_client_mtx, 1);
             sceNetSocketClose(client_sockfd);
+            free(res_msg);
+            free(cmd);
         }
         else if (loader_stopping)
         {
