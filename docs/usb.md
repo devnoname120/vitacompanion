@@ -75,3 +75,6 @@ The console answers with a 32-byte reply, possibly followed by data:
   each piece with a 512-byte block that starts with `VCA1`; at most two pieces
   are in flight. If the size is a multiple of 512, one extra byte follows the
   data.
+- Both directions are byte streams: USB packet boundaries carry no meaning. The
+  host may split or join blocks, but a request that stays incomplete for a
+  second is dropped.

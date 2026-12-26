@@ -227,7 +227,10 @@ static int ctrl_thread(unsigned int args, void *argp)
 
         /* With vitastream owning the port there is no detach call here. */
         if (pc_was_there && !pc_is_there)
+        {
             usb_input_lost = 1;
+            vitacompanion_usb_connection_lost();
+        }
         pc_was_there = pc_is_there;
 
         poll_recording();

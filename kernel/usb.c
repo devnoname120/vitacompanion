@@ -22,6 +22,7 @@
 #define USB_PID 0x1338
 #define STOCK_MTP_PID 0x4E4
 #define BUFFER_SIZE VITACOMPANION_USB_MAX_TRANSFER
+#define PACKET_SIZE 512
 
 #define EP_NOTIFY 1
 #define EP_OUT 2
@@ -115,8 +116,15 @@ int module_get_export_func(SceUID pid, const char *module_name,
 static SceUdcdDeviceRequest rx_request;
 static SceUdcdDeviceRequest tx_request;
 static SceUdcdDeviceRequest control_request;
-static volatile int rx_posted;
+/*
+ * Queued and not handed out yet. Completion does not clear it: a request that
+ * completes between two reads leaves EVENT_RX set for the next one.
+ */
+static int rx_posted;
+static volatile int rx_stale; /* rx_posted belongs to a lost connection */
 static unsigned int rx_posted_size;
+static unsigned int rx_offset; /* received but not handed out yet */
+static unsigned int rx_left;
 
 static unsigned char line_coding[64] __attribute__((aligned(64))) = {
     0x00, 0xC2, 0x01, 0x00, 0, 0, 8};
@@ -189,6 +197,7 @@ static void detach(void *user_data)
 {
     (void)user_data;
     connected = 0;
+    rx_stale = 1;
     usb_input_lost = 1; /* (a button held when the cable went would stay held) */
     ksceUdcdReqCancelAll(&endpoints[EP_OUT]);
     ksceUdcdReqCancelAll(&endpoints[EP_IN]);
@@ -235,7 +244,6 @@ static SceUdcdDriver driver = {
 static void rx_complete(SceUdcdDeviceRequest *req)
 {
     (void)req;
-    rx_posted = 0;
     ksceKernelSetEventFlag(event_flag, EVENT_RX);
 }
 
@@ -312,6 +320,7 @@ static int start_usb(void)
     }
 
     rx_posted = 0;
+    rx_left = 0;
     connected = 0;
     ksceKernelClearEventFlag(event_flag, 0);
 
@@ -374,6 +383,11 @@ int vitacompanion_usb_connected(void)
     return active && is_connected();
 }
 
+void vitacompanion_usb_connection_lost(void)
+{
+    rx_stale = 1;
+}
+
 static int use_vitastream(void)
 {
     int (*get_endpoints)(SceUdcdEndpoint **out, SceUdcdEndpoint **in);
@@ -388,6 +402,7 @@ static int use_vitastream(void)
         return 0;
 
     rx_posted = 0;
+    rx_left = 0;
     ksceKernelClearEventFlag(event_flag, 0);
     shared = 1;
     active = 1;
@@ -456,30 +471,30 @@ int vitaCompanionKernelUsbState(void)
         (is_connected() ? VITACOMPANION_USB_CONNECTED : 0);
 }
 
-/*
- * Receives up to size bytes, returning early after a short packet. A request
- * that times out stays queued and is picked up by the next call.
- */
-int vitaCompanionKernelUsbRead(void *buffer, unsigned int size,
-    unsigned int timeout_us)
+/* Takes back the queued request. Returns whether it had completed anyway. */
+static int cancel_receive(void)
 {
-    uint32_t state;
+    ksceUdcdReqCancelAll(endpoint_out);
+    rx_posted = 0;
+    return wait_event(EVENT_RX, 100 * 1000) >= 0 &&
+        rx_request.returnCode >= 0;
+}
+
+static void keep_received(void)
+{
+    int size = rx_request.transmitted;
+
+    rx_offset = 0;
+    rx_left = size > 0 ? size : 0;
+    if (rx_left > rx_posted_size)
+        rx_left = rx_posted_size;
+}
+
+/* Waits for the queued request, after queuing one if there is none. */
+static int receive(unsigned int size, unsigned int timeout_us)
+{
     int result;
 
-    if (size == 0 || size > BUFFER_SIZE)
-        return -1;
-
-    ENTER_SYSCALL(state);
-    result = ERROR_NOT_CONNECTED;
-    if (!active || !is_connected())
-        goto done;
-
-    if (rx_posted && rx_posted_size != size)
-    {
-        ksceUdcdReqCancelAll(endpoint_out);
-        wait_event(EVENT_RX, 100 * 1000);
-        rx_posted = 0;
-    }
     if (!rx_posted)
     {
         ksceKernelClearEventFlag(event_flag, ~EVENT_RX);
@@ -495,34 +510,80 @@ int vitaCompanionKernelUsbRead(void *buffer, unsigned int size,
         if (result < 0)
         {
             rx_posted = 0;
-            goto done;
+            return result;
         }
     }
 
-    result = wait_event(EVENT_RX, timeout_us);
-    if (result < 0)
-    {
-        result = ERROR_TIMEOUT;
-        goto done;
-    }
-    if (!is_connected() || rx_posted)
-    {
-        result = ERROR_NOT_CONNECTED;
-        goto done;
-    }
+    if (wait_event(EVENT_RX, timeout_us) < 0)
+        return ERROR_TIMEOUT;
+    /* Detaching sets the event too: the next call drops the request. */
+    if (!active || !is_connected() || rx_stale)
+        return ERROR_NOT_CONNECTED;
+    rx_posted = 0;
     if (rx_request.returnCode < 0)
-    {
-        result = rx_request.returnCode;
+        return rx_request.returnCode;
+    keep_received();
+    return 0;
+}
+
+/*
+ * Receives up to size bytes of a stream: the host cuts it into packets as it
+ * likes, and what does not fit is kept for the next call. A request that times
+ * out stays queued and is picked up by the next call, even if it completes
+ * before that call. Only one thread may read.
+ */
+int vitaCompanionKernelUsbRead(void *buffer, unsigned int size,
+    unsigned int timeout_us)
+{
+    uint32_t state;
+    int result;
+
+    if (size == 0 || size > BUFFER_SIZE)
+        return -1;
+
+    ENTER_SYSCALL(state);
+    result = ERROR_NOT_CONNECTED;
+    if (!active)
         goto done;
+    /* Before the connection check, so that a later detach is not missed. */
+    if (rx_stale)
+    {
+        rx_stale = 0;
+        rx_left = 0;
+        if (rx_posted)
+            cancel_receive();
     }
-    result = rx_request.transmitted;
-    if (result > (int)size)
-        result = size;
+    if (!is_connected())
+        goto done;
+
+    if (rx_left == 0)
+    {
+        /* Whole packets: a longer one than the request has room for is lost. */
+        unsigned int wanted = (size + PACKET_SIZE - 1) & ~(PACKET_SIZE - 1);
+
+        if (rx_posted && rx_posted_size != wanted && cancel_receive())
+            keep_received();
+        if (rx_left == 0)
+        {
+            result = receive(wanted, timeout_us);
+            if (result < 0)
+                goto done;
+        }
+    }
+
+    result = rx_left < size ? rx_left : size;
     if (result > 0)
     {
-        int copied = ksceKernelCopyToUser(buffer, rx_buffer, result);
+        int copied = ksceKernelCopyToUser(buffer, rx_buffer + rx_offset,
+            result);
+
         if (copied < 0)
+        {
             result = copied;
+            goto done;
+        }
+        rx_offset += result;
+        rx_left -= result;
     }
 done:
     EXIT_SYSCALL(state);

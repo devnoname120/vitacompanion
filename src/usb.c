@@ -114,18 +114,50 @@ static int send_reply(const usb_request *request, int result, uint64_t size)
     return send_all(&reply, sizeof(reply));
 }
 
+/* The host may cut what it sends into packets of any size (macOS does). */
+static int receive_data(void *data, unsigned int size,
+    unsigned int timeout_us)
+{
+    unsigned char *bytes = data;
+    unsigned int used = 0;
+
+    while (used < size)
+    {
+        int result = vitaCompanionKernelUsbRead(bytes + used, size - used,
+            timeout_us);
+
+        if (result < 0)
+            return result;
+        used += result;
+    }
+    return 0;
+}
+
 static int wait_acknowledgement(void)
 {
     static uint32_t block[BLOCK_SIZE / sizeof(uint32_t)];
-    int result = vitaCompanionKernelUsbRead(block, BLOCK_SIZE,
-        DATA_TIMEOUT_US);
+    int result = receive_data(block, BLOCK_SIZE, DATA_TIMEOUT_US);
 
     if (result < 0)
         return result;
-    if (result != BLOCK_SIZE || block[0] != ACK_MAGIC)
+    if (block[0] != ACK_MAGIC)
         return -1;
     pieces_in_flight--;
     return 0;
+}
+
+/*
+ * The host may keep what it received to itself until a short packet comes
+ * (macOS does), and it only acknowledges what it saw: always end with one.
+ */
+static int send_piece(const unsigned char *data, unsigned int size)
+{
+    unsigned int last = size % BLOCK_SIZE == 0 ? 1 : 0;
+    int result = send_all(data, size - last);
+
+    if (result >= 0 && last)
+        result = send_all(data + size - last, last);
+    return result;
 }
 
 static int send_stream(const unsigned char *data, unsigned int size)
@@ -139,7 +171,7 @@ static int send_stream(const unsigned char *data, unsigned int size)
         if (pieces_in_flight == PIECES_IN_FLIGHT)
             result = wait_acknowledgement();
         if (result >= 0)
-            result = send_all(data, part);
+            result = send_piece(data, part);
         pieces_in_flight++;
         data += part;
         size -= part;
@@ -236,22 +268,6 @@ static void do_get(const usb_request *request)
     sceIoClose(fd);
 }
 
-static int receive_data(unsigned int size)
-{
-    unsigned int used = 0;
-
-    while (used < size)
-    {
-        int result = vitaCompanionKernelUsbRead(chunk + used, size - used,
-            DATA_TIMEOUT_US);
-
-        if (result < 0)
-            return result;
-        used += result;
-    }
-    return 0;
-}
-
 static void do_put(const usb_request *request)
 {
     char temporary[sizeof(request->text) + 8];
@@ -275,7 +291,7 @@ static void do_put(const usb_request *request)
         unsigned int padded = (part + BLOCK_SIZE - 1) & ~(BLOCK_SIZE - 1);
         unsigned int written = 0;
 
-        result = receive_data(padded);
+        result = receive_data(chunk, padded, DATA_TIMEOUT_US);
         while (result >= 0 && written < part)
         {
             int count = sceIoWrite(fd, chunk + written, part - written);
@@ -461,9 +477,9 @@ static int usb_thread(unsigned int args, void *argp)
             sceKernelDelayThread(250 * 1000);
             continue;
         }
-        result = vitaCompanionKernelUsbRead(&request, BLOCK_SIZE,
-            1000 * 1000);
-        if (result == BLOCK_SIZE && request.magic == REQUEST_MAGIC)
+        /* An incomplete request is dropped after a second of silence. */
+        result = receive_data(&request, BLOCK_SIZE, 1000 * 1000);
+        if (result >= 0 && request.magic == REQUEST_MAGIC)
         {
             if (!chunk)
                 chunk = malloc(CHUNK_SIZE);
