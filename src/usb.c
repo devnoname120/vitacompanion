@@ -21,6 +21,7 @@
 #include <taihen.h>
 
 #include "cmd.h"
+#include "command_limits.h"
 #include "usb.h"
 
 #define BLOCK_SIZE 512
@@ -38,7 +39,6 @@
 #define REQUEST_MAGIC 0x31554356 /* VCU1 */
 #define ACK_MAGIC 0x31414356     /* VCA1 */
 #define REPLY_MAGIC 0x31524356   /* VCR1 */
-#define CMD_RESPONSE_SIZE 8192
 
 enum
 {
@@ -76,6 +76,7 @@ typedef struct
 
 typedef char request_size_check[sizeof(usb_request) == BLOCK_SIZE ? 1 : -1];
 typedef char reply_size_check[sizeof(usb_reply) == REPLY_SIZE ? 1 : -1];
+typedef char response_size_check[CHUNK_SIZE >= CMD_RES_MAX ? 1 : -1];
 
 extern volatile int run;
 
@@ -207,19 +208,14 @@ static int send_data_reply(const usb_request *request, const void *data,
 static void do_command(const usb_request *request)
 {
     char command[sizeof(request->text) + 1];
-    char *response = malloc(CMD_RESPONSE_SIZE);
+    /* cmd_handle writes up to CMD_RES_MAX bytes. */
+    char *response = (char *)chunk;
 
-    if (!response)
-    {
-        send_reply(request, -1, 0);
-        return;
-    }
     memcpy(command, request->text, sizeof(request->text));
     command[sizeof(request->text)] = '\0';
     response[0] = '\0';
     cmd_handle(command, strlen(command), response);
     send_data_reply(request, response, strlen(response));
-    free(response);
 }
 
 static void do_get(const usb_request *request)

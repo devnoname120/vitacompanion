@@ -347,5 +347,77 @@ int main(void)
             subprocess.run([str(program)], check=True)
 
 
+class UsbCommandTests(unittest.TestCase):
+    def test_longest_response_fits(self):
+        """cmd_handle writes up to CMD_RES_MAX bytes, whoever calls it."""
+        code = r"""
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vitacompanion_kernel.h>
+#include "cmd.h"
+#include "cmd_definitions.h"
+#include "command_limits.h"
+
+typedef struct { char text[480]; } usb_request;
+
+static struct
+{
+    unsigned char data[VITACOMPANION_USB_MAX_TRANSFER];
+    unsigned char guard[CMD_RES_MAX];
+} memory;
+static unsigned char *chunk = memory.data;
+static int replies;
+
+static void long_response(char **args, size_t count, char *response)
+{
+    (void)args;
+    (void)count;
+    memset(response, 'x', CMD_RESPONSE_MAX - 1);
+    response[CMD_RESPONSE_MAX - 1] = '\0';
+}
+const cmd_definition *cmd_get_definition(char *name)
+{
+    static const cmd_definition definition = {
+        .name = "long", .executor = long_response};
+
+    return strcmp(name, "long") ? NULL : &definition;
+}
+static int send_data_reply(const usb_request *request, const void *data,
+    unsigned int size)
+{
+    (void)request;
+    assert(data == chunk);
+    assert(size == CMD_RES_MAX - 1 && strlen(data) == size);
+    replies++;
+    return 0;
+}
+""" + function(USER_SOURCE.read_text(encoding="utf-8"), "do_command") + r"""
+int main(void)
+{
+    static const usb_request request = {"long; long"};
+    unsigned int i;
+
+    memset(memory.guard, 0xA5, sizeof(memory.guard));
+    do_command(&request);
+    assert(replies == 1);
+    for (i = 0; i < sizeof(memory.guard); ++i)
+        assert(memory.guard[i] == 0xA5);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory) / "command.c"
+            program = pathlib.Path(directory) / "command"
+            source.write_text(code, encoding="utf-8")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall",
+                            "-I", str(ROOT / "src"), "-I",
+                            str(ROOT / "include"), str(source),
+                            str(ROOT / "src" / "cmd_dispatch.c"),
+                            str(ROOT / "src" / "parser.c"),
+                            "-o", str(program)], check=True)
+            subprocess.run([str(program)], check=True)
+
+
 if __name__ == "__main__":
     unittest.main()
