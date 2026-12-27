@@ -64,6 +64,8 @@ add_library(ftpvita STATIC
 
 add_executable(vitacompanion_kernel
         kernel/main.c
+        kernel/module.c
+        kernel/module.h
         kernel/panel.c
         kernel/panel.h
         kernel/reboot.c
@@ -78,6 +80,7 @@ add_executable(vitacompanion_kernel
 
 target_compile_definitions(vitacompanion_kernel PRIVATE
   __VITA_KERNEL__
+  VITACOMPANION_USER_MODULE="${VITACOMPANION_MODULE_NAME}"
 )
 
 # The kernel must not touch the floating point registers of the caller.
@@ -91,6 +94,7 @@ target_link_libraries(vitacompanion_kernel
   SceCtrlForDriver_stub
   SceKernelSuspendForDriver_stub
   SceSysmemForDriver_stub
+  SceModulemgrForDriver_stub
   SceSysconForDriver_stub
   SceThreadmgrForDriver_stub
   SceCpuForDriver_stub
@@ -126,6 +130,7 @@ add_executable(vitacompanion
         src/nosleep.h
         src/parser.c
         src/parser.h
+        src/plugin.c
         src/promote.c
         src/promote.h
         src/promote_head_template.c
@@ -184,7 +189,8 @@ target_link_libraries(vitacompanion
 )
 
 set_target_properties(vitacompanion
-  PROPERTIES LINK_FLAGS "-nostdlib"
+  PROPERTIES LINK_FLAGS "-nostdlib -Wl,-T,${CMAKE_SOURCE_DIR}/src/sce_gap.ld"
+  LINK_DEPENDS ${CMAKE_SOURCE_DIR}/src/sce_gap.ld
 )
 
 file(READ "${CMAKE_SOURCE_DIR}/vitacompanion.yml" VITACOMPANION_EXPORTS)

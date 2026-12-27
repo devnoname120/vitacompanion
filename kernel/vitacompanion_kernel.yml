@@ -26,3 +26,6 @@ vitacompanion_kernel:
         - vitaCompanionKernelUsbWrite
         - vitaCompanionKernelGetPlayer2
         - vitaCompanionKernelSetPanel
+        - vitaCompanionKernelLoadModule
+        - vitaCompanionKernelUnloadModule
+        - vitaCompanionKernelAutoloadModule

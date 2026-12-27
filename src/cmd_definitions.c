@@ -34,6 +34,7 @@ static bool append_help_line(char **cursor, size_t *remaining,
 
 const cmd_definition cmd_definitions[] = {
     {.name = "help", .description = "Display this help screen", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_help},
+    {.name = "kmod", .description = "Load, unload or reload a kernel plugin", .min_arg_count = 2, .max_arg_count = 3, .validator = &validate_plugin, .executor = &cmd_plugin},
     {.name = "launch", .description = "Launch an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_launch},
     {.name = "nosleep", .description = "Control automatic suspend prevention", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_nosleep},
     {.name = "press", .description = "Press or position a synthetic input", .min_arg_count = 1, .max_arg_count = 4, .validator = &validate_press, .executor = &cmd_press},
@@ -45,6 +46,7 @@ const cmd_definition cmd_definitions[] = {
     {.name = "panel", .description = "Turn only the panel on or off: the app goes on", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_panel},
     {.name = "screen", .description = "Turn the screen on or off", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
     {.name = "screenshot", .description = "Request a native screenshot", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_screenshot},
+    {.name = "umod", .description = "Load, unload or reload a user plugin, in SceShell or an app", .min_arg_count = 2, .max_arg_count = 4, .validator = &validate_plugin, .executor = &cmd_plugin},
     {.name = "uninstall", .description = "Uninstall an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_uninstall},
     {.name = "usb", .description = "Control the USB connection: on, off, auto, manual, video or status", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_usb},
     {.name = "version", .description = "Display the Vita Companion version", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_version},

@@ -141,6 +141,7 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | Command   | Arguments                       | Explanation                  |
 | --------- | ------------------------------- | ---------------------------- |
 | `help`    | none                            | display the help screen      |
+| `kmod`    | `load`, `unload` or `reload`    | load or unload a kernel plugin without rebooting, see [Plugins](#plugins) |
 | `launch`  | `<TITLEID>`                     | launch an application by id e.g. `launch VHBB00001` to launch the [Vita Homebrew Browser](https://github.com/devnoname120/vhbb) |
 | `nosleep` | `on`, `off` or `status`         | enable or disable automatic suspend prevention. This is enabled by default at boot |
 | `panel`   | `on` or `off`                   | turn only the panel (OLED or LCD) on or off. The app goes on running, for a game shown on another screen; `screen off` is the power button instead: it locks the console and stops the app. The power button turns the panel back on too |
@@ -153,12 +154,43 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `panel`      | `on` or `off`                   | turn only the panel on or off: the app goes on |
 | `screen`     | `on` or `off`                   | turn screen on or off        |
 | `screenshot` | none                            | request a native screenshot without simulating buttons |
+| `umod`       | `load`, `unload` or `reload`    | load or unload a user plugin without rebooting, see [Plugins](#plugins) |
 | `uninstall`  | `<TITLEID>`                     | uninstall an application by id |
 | `usb`        | `on`, `off`, `auto`, `manual`, `video` or `status` | use the USB cable instead of Wi-Fi, see [docs/usb.md](docs/usb.md) |
 | `version`    | none                            | display the loaded Vita Companion module version |
 | `wait`    | duration ending in `ms` or `s`  | wait before executing the next chained command |
 
 `wait` accepts integer durations such as `wait 1000ms` and `wait 3s`.
+
+### Plugins
+
+`kmod` is for kernel plugins (`.skprx`) and `umod` for user plugins (`.suprx`):
+
+| Command | Effect |
+| ------- | ------ |
+| `kmod load <path>` | load and start it |
+| `kmod unload <name>` | stop and unload it |
+| `kmod reload <name> <path>` | unload it, then load the new file |
+| `umod load <path>` | load and start it in SceShell |
+| `umod load <path> <TITLEID>` | load and start it in a running app |
+| `umod load <path> all` | load and start it in SceShell, in every running app, and in every app that starts later |
+| `umod unload <name> [TITLEID]` | stop and unload it wherever it is, or only from an app |
+| `umod reload <name> <path> [TITLEID]` | the same, then load the new file where it was |
+
+```
+echo 'kmod reload myplugin ur0:tai/myplugin.skprx' | nc IP_TO_PSVITA 1338
+```
+
+The name is the one in the `.yml` of the plugin, which may differ from that of
+the file. The UID that `load` prints also works. Nothing is written to the
+taiHEN configuration: a reboot undoes everything.
+
+A plugin has to release its hooks and end its threads in `module_stop`, or
+unloading it can crash the console. It can also refuse to unload, and one that
+another program uses is left alone. VitaCompanion cannot unload itself.
+
+The code of a user plugin runs in its app. If the app is suspended it may not
+run before the app is resumed: the command gives up waiting after 10 seconds.
 
 ### Screenshots
 

@@ -129,6 +129,22 @@ class CommandFeatureTests(unittest.TestCase):
                 (void)on;
                 return 0;
             }
+            void cmd_plugin(char **arg_list, size_t arg_count, char *res_msg)
+            {
+                (void)arg_list;
+                (void)arg_count;
+                (void)res_msg;
+            }
+
+            bool validate_plugin(char **arg_list, size_t arg_count,
+                char *res_msg)
+            {
+                (void)arg_list;
+                (void)arg_count;
+                (void)res_msg;
+                return true;
+            }
+
             void cmd_usb(char **arg_list, size_t arg_count, char *res_msg)
             {
                 (void)arg_list;
@@ -211,6 +227,7 @@ class CommandFeatureTests(unittest.TestCase):
                 const char expected[] =
                     "Command   \t\tDescription\n"
                     "help      \t\tDisplay this help screen\n"
+                    "kmod      \t\tLoad, unload or reload a kernel plugin\n"
                     "launch    \t\tLaunch an app by Title ID\n"
                     "nosleep   \t\tControl automatic suspend prevention\n"
                     "press     \t\tPress or position a synthetic input\n"
@@ -222,6 +239,7 @@ class CommandFeatureTests(unittest.TestCase):
                     "panel     \t\tTurn only the panel on or off: the app goes on\n"
                     "screen    \t\tTurn the screen on or off\n"
                     "screenshot\t\tRequest a native screenshot\n"
+                    "umod      \t\tLoad, unload or reload a user plugin, in SceShell or an app\n"
                     "uninstall \t\tUninstall an app by Title ID\n"
                     "usb       \t\tControl the USB connection: on, off, auto, manual, video or status\n"
                     "version   \t\tDisplay the Vita Companion version\n"
@@ -570,7 +588,7 @@ class CommandFeatureTests(unittest.TestCase):
         self.assertNotIn("ksceGUID", kernel_source)
         self.assertNotIn("vitacompanion_reboot_initialize",
                          kernel_main_source)
-        self.assertIn("VITACOMPANION_KERNEL_ABI_VERSION 4", public_header)
+        self.assertIn("VITACOMPANION_KERNEL_ABI_VERSION 5", public_header)
         self.assertIn("vitaCompanionKernelRequestReboot", public_header)
         self.assertIn("vitaCompanionKernelForceReboot", public_header)
         self.assertIn("vitaCompanionKernelRequestReboot", exports)

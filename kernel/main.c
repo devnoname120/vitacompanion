@@ -2,6 +2,7 @@
 #include <vitacompanion_kernel.h>
 
 #include "touch_patch.h"
+#include "module.h"
 #include "panel.h"
 #include "reboot.h"
 #include "recording.h"
@@ -755,6 +756,7 @@ int module_stop(SceSize argc, const void *args)
     (void)argc;
     (void)args;
 
+    vitacompanion_module_term();
     vitacompanion_usb_term();
 
     state_lock();
