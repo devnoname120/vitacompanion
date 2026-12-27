@@ -25,7 +25,7 @@ int net_start(void)
 {
     int result;
 
-    net_thid = sceKernelCreateThread("vitacompanion_net_thread", net_thread, 0x40, 0x10000, 0, 0, NULL);
+    net_thid = sceKernelCreateThread("vitacompanion_net_thread", net_thread, 0x40, 0x4000, 0, 0, NULL);
     if (net_thid < 0)
         return net_thid;
 

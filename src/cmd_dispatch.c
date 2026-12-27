@@ -7,7 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define ARG_MAX 20
+/* The command name, up to four arguments, and one more so that too many
+ * arguments are noticed. There can be CMD_MAX of these arrays. */
+#define ARG_MAX 6
 
 typedef struct {
     const cmd_definition* definition;

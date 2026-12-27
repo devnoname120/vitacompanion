@@ -28,7 +28,9 @@ int __unused module_start(SceSize argc, const void* args)
     (void)argc;
     (void)args;
 
-    result = heap_init(1 * 1024 * 1024);
+    /* Enough for four FTP transfers (256 KiB), the USB buffer (64 KiB) and
+     * the longest command (about 280 KiB) at the same time. */
+    result = heap_init(640 * 1024);
     LOG("VitaCompanion startup, heap: 0x%08X\n", result);
     if (result < 0)
         return result;

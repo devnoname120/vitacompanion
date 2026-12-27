@@ -1,4 +1,5 @@
 import pathlib
+import re
 import subprocess
 import tempfile
 import textwrap
@@ -820,6 +821,16 @@ class CommandFeatureTests(unittest.TestCase):
             """,
             ("src/parser.c",),
         )
+
+    def test_too_many_arguments_are_noticed(self):
+        dispatch = (ROOT / "src" / "cmd_dispatch.c").read_text()
+        definitions = (ROOT / "src" / "cmd_definitions.c").read_text()
+        arg_max = int(re.search(r"#define ARG_MAX (\d+)", dispatch).group(1))
+        most = max(int(count) for count in re.findall(
+            r"\.max_arg_count = (\d+)", definitions))
+
+        # The name, the arguments, and one too many.
+        self.assertGreaterEqual(arg_max, 1 + most + 1)
 
     def test_wait_units_are_milliseconds_and_seconds_only(self):
         compile_and_run(

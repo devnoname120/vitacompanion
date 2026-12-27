@@ -87,7 +87,7 @@ int nosleep_start(void)
     if (nosleep_mtx < 0)
         return nosleep_mtx;
 
-    nosleep_thid = sceKernelCreateThread("vitacompanion_nosleep_thread", nosleep_thread, 0x40, 0x10000, 0, 0, NULL);
+    nosleep_thid = sceKernelCreateThread("vitacompanion_nosleep_thread", nosleep_thread, 0x40, 0x1000, 0, 0, NULL);
     if (nosleep_thid < 0)
     {
         result = nosleep_thid;

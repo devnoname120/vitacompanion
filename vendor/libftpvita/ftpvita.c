@@ -53,6 +53,8 @@
 #define MAX_DEVICES 16
 #define MAX_CUSTOM_COMMANDS 16
 #define MAX_CLIENTS 8
+/* The deepest client command (NLST) takes about 5.5 KiB of it. */
+#define THREAD_STACK_SIZE (16 * 1024)
 
 /* PSVita paths are in the form:
  *     <device name>:<filename in device>
@@ -1990,7 +1992,7 @@ static int server_thread(SceSize args, void *argp)
 
 			SceUID client_thid = sceKernelCreateThread(
 				client_thread_name, client_thread,
-				0x10000100, 0x10000, 0, 0, NULL);
+				0x10000100, THREAD_STACK_SIZE, 0, 0, NULL);
 
 			DEBUG("Client %i thread UID: 0x%08X\n", client_id, client_thid);
 			if (client_thid < 0) {
@@ -2157,7 +2159,7 @@ get_ip_address:
 
 	/* Create server thread */
 	server_thid = sceKernelCreateThread("FTPVita_server_thread",
-		server_thread, 0x10000100, 0x10000, 0, 0, NULL);
+		server_thread, 0x10000100, THREAD_STACK_SIZE, 0, 0, NULL);
 	DEBUG("Server thread UID: 0x%08X\n", server_thid);
 	if (server_thid < 0) {
 		ret = server_thid;

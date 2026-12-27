@@ -49,7 +49,7 @@ are not left resident in memory.
 
 # Memory allocation
 
-The user plugin provides its own 1 MiB C heap because it is an injected
+The user plugin provides its own 640 KiB C heap because it is an injected
 `-nostdlib` module. At startup it allocates a cached
 `SCE_KERNEL_MEMBLOCK_TYPE_USER_RWDATA` block in the host process, obtains its
 mapped base, and creates a SceLibKernel mspace over that block. `malloc`,
@@ -92,7 +92,7 @@ transfers, file metadata, and transfer restart/append commands for compatibility
 with generic FTP clients.
 
 Binary transfers use a fixed pool of four 64 KiB buffers, reserving 256 KiB
-of the plugin's 1 MiB heap when the FTP service starts. Up to four binary
+of the plugin's 640 KiB heap when the FTP service starts. Up to four binary
 uploads or downloads can therefore run concurrently without allocating a new
 transfer buffer for each operation. If all four slots are occupied, the server
 keeps the control connection open and replies with
