@@ -347,6 +347,121 @@ int main(void)
             subprocess.run([str(program)], check=True)
 
 
+class UsbBufferTests(unittest.TestCase):
+    def test_allocation_and_send_limit(self):
+        kernel = SOURCE.read_text(encoding="utf-8")
+        user = USER_SOURCE.read_text(encoding="utf-8")
+        code = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+#include <vitacompanion_kernel.h>
+
+#define BUFFER_SIZE VITACOMPANION_USB_MAX_TRANSFER
+#define SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_PHYCONT 1
+#define SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT 2
+#define WRITE_TIMEOUT_US 1000
+typedef int SceUID;
+typedef struct { unsigned int size, attr, alignment; }
+    SceKernelAllocMemBlockKernelOpt;
+
+static SceUID rx_uid = -1, tx_uid = -1;
+static unsigned char *rx_buffer, *tx_buffer;
+static unsigned char blocks[2][BUFFER_SIZE];
+static unsigned int sizes[2];
+static int calls, live, fail_alloc = -1, fail_base = -1;
+
+static int ksceKernelAllocMemBlock(const char *name, unsigned int type,
+    unsigned int size, SceKernelAllocMemBlockKernelOpt *opt)
+{
+    int index = calls++;
+
+    (void)name;
+    assert(type == 0x10208006 && opt->alignment == 0x1000 && opt->attr == 3);
+    if (index == fail_alloc)
+        return -5;
+    sizes[index] = size;
+    live++;
+    return index; /* 0 is a valid UID here */
+}
+static int ksceKernelGetMemBlockBase(SceUID uid, void **base)
+{
+    if (uid == fail_base)
+        return -6;
+    *base = blocks[uid];
+    return 0;
+}
+static int ksceKernelFreeMemBlock(SceUID uid)
+{
+    assert(uid >= 0);
+    live--;
+    return 0;
+}
+
+static unsigned char sent[3 * VITACOMPANION_USB_MAX_SEND];
+static unsigned int total;
+int vitaCompanionKernelUsbWrite(const void *data, unsigned int size,
+    unsigned int timeout_us)
+{
+    (void)timeout_us;
+    assert(size > 0 && size <= VITACOMPANION_USB_MAX_SEND);
+    memcpy(sent + total, data, size);
+    total += size;
+    return size;
+}
+""" + "\n".join(function(kernel, name) for name in (
+            "alloc_buffer", "free_buffers", "alloc_buffers")) + \
+            function(user, "send_all") + r"""
+static void fails(int alloc, int base, int error)
+{
+    calls = 0;
+    fail_alloc = alloc;
+    fail_base = base;
+    assert(alloc_buffers() == error);
+    assert(live == 0 && rx_uid == -1 && tx_uid == -1);
+}
+int main(void)
+{
+    static unsigned char data[2 * VITACOMPANION_USB_MAX_SEND + 1];
+    unsigned int i;
+
+    fails(0, -1, -5);
+    fails(1, -1, -5);
+    fails(-1, 0, -6);
+    fails(-1, 1, -6);
+
+    calls = 0;
+    fail_base = -1;
+    assert(alloc_buffers() == 0 && alloc_buffers() == 0);
+    assert(calls == 2 && live == 2);
+    assert(rx_buffer == blocks[0] && tx_buffer == blocks[1]);
+    assert(sizes[0] == BUFFER_SIZE && sizes[1] == VITACOMPANION_USB_MAX_SEND);
+    free_buffers();
+    free_buffers();
+    assert(live == 0);
+
+    for (i = 0; i < sizeof(data); ++i)
+        data[i] = i * 7 + i / 256;
+    assert(send_all(data, sizeof(data)) == 0);
+    assert(total == sizeof(data) && !memcmp(sent, data, total));
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory) / "buffers.c"
+            program = pathlib.Path(directory) / "buffers"
+            source.write_text(code, encoding="utf-8")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall",
+                            "-I", str(ROOT / "include"), str(source),
+                            "-o", str(program)], check=True)
+            subprocess.run([str(program)], check=True)
+
+    def test_kernel_refuses_more_than_the_send_buffer(self):
+        write = function(SOURCE.read_text(encoding="utf-8"),
+                         "vitaCompanionKernelUsbWrite")
+        self.assertIn("size > VITACOMPANION_USB_MAX_SEND", write)
+
+
 class UsbCommandTests(unittest.TestCase):
     def test_longest_response_fits(self):
         """cmd_handle writes up to CMD_RES_MAX bytes, whoever calls it."""

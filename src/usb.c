@@ -91,7 +91,8 @@ static int send_all(const void *data, unsigned int size)
 
     while (size > 0)
     {
-        unsigned int part = size < CHUNK_SIZE ? size : CHUNK_SIZE;
+        unsigned int part = size < VITACOMPANION_USB_MAX_SEND ? size :
+            VITACOMPANION_USB_MAX_SEND;
         int result = vitaCompanionKernelUsbWrite(bytes, part,
             WRITE_TIMEOUT_US);
 

@@ -20,6 +20,8 @@ int vitaCompanionKernelRecordStart(void);
 int vitaCompanionKernelRecordStop(void *recording, uint32_t capacity);
 
 #define VITACOMPANION_USB_MAX_TRANSFER (64 * 1024)
+/* The console sends pieces of 5 KiB: see docs/usb.md. */
+#define VITACOMPANION_USB_MAX_SEND (8 * 1024)
 #define VITACOMPANION_USB_ACTIVE 1
 #define VITACOMPANION_USB_CONNECTED 2
 #define VITACOMPANION_USB_ERROR_NOT_CONNECTED ((int)0x80AA0001)

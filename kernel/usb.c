@@ -92,7 +92,8 @@ DEFINE_SPEED(full, 64, 16)
 
 static SceUID event_flag = -1;
 static SceUID usb_mutex = -1;
-static SceUID buffer_uid = -1;
+static SceUID rx_uid = -1;
+static SceUID tx_uid = -1;
 static unsigned char *rx_buffer;
 static unsigned char *tx_buffer;
 
@@ -262,14 +263,11 @@ static int wait_event(unsigned int bit, unsigned int timeout_us)
         SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT, &bits, &timeout);
 }
 
-static int alloc_buffers(void)
+static int alloc_buffer(const char *name, unsigned int size, SceUID *uid,
+    unsigned char **buffer)
 {
     SceKernelAllocMemBlockKernelOpt opt;
-    void *base;
     int result;
-
-    if (buffer_uid >= 0)
-        return 0;
 
     memset(&opt, 0, sizeof(opt));
     opt.size = sizeof(opt);
@@ -277,21 +275,39 @@ static int alloc_buffers(void)
         SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_HAS_ALIGNMENT;
     opt.alignment = 0x1000;
     /* Uncached, so that no cache maintenance is needed. */
-    buffer_uid = ksceKernelAllocMemBlock("vitacompanion_usb", 0x10208006,
-        2 * BUFFER_SIZE, &opt);
-    if (buffer_uid < 0)
-        return buffer_uid;
-
-    result = ksceKernelGetMemBlockBase(buffer_uid, &base);
+    result = ksceKernelAllocMemBlock(name, 0x10208006, size, &opt);
     if (result < 0)
-    {
-        ksceKernelFreeMemBlock(buffer_uid);
-        buffer_uid = -1;
         return result;
-    }
-    rx_buffer = base;
-    tx_buffer = rx_buffer + BUFFER_SIZE;
-    return 0;
+    *uid = result;
+    return ksceKernelGetMemBlockBase(*uid, (void **)buffer);
+}
+
+static void free_buffers(void)
+{
+    if (rx_uid >= 0)
+        ksceKernelFreeMemBlock(rx_uid);
+    if (tx_uid >= 0)
+        ksceKernelFreeMemBlock(tx_uid);
+    rx_uid = -1;
+    tx_uid = -1;
+}
+
+/* Two blocks: a contiguous one may take the next power of two. */
+static int alloc_buffers(void)
+{
+    int result;
+
+    if (rx_uid >= 0)
+        return 0;
+
+    result = alloc_buffer("vitacompanion_usb_rx", BUFFER_SIZE, &rx_uid,
+        &rx_buffer);
+    if (result >= 0)
+        result = alloc_buffer("vitacompanion_usb_tx",
+            VITACOMPANION_USB_MAX_SEND, &tx_uid, &tx_buffer);
+    if (result < 0)
+        free_buffers();
+    return result;
 }
 
 static void restore_stock(void)
@@ -596,7 +612,7 @@ int vitaCompanionKernelUsbWrite(const void *buffer, unsigned int size,
     uint32_t state;
     int result;
 
-    if (size == 0 || size > BUFFER_SIZE)
+    if (size == 0 || size > VITACOMPANION_USB_MAX_SEND)
         return -1;
 
     ENTER_SYSCALL(state);
@@ -661,9 +677,7 @@ void vitacompanion_usb_term(void)
     if (registered)
         ksceUdcdUnregister(&driver);
     registered = 0;
-    if (buffer_uid >= 0)
-        ksceKernelFreeMemBlock(buffer_uid);
-    buffer_uid = -1;
+    free_buffers();
     if (usb_mutex >= 0)
         ksceKernelDeleteMutex(usb_mutex);
     if (event_flag >= 0)
