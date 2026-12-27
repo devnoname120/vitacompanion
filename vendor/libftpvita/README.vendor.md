@@ -33,6 +33,8 @@ Local changes:
 - Retry partial file writes and make transfer restart offsets exact.
 - Retry transient accept failures instead of permanently abandoning the FTP
   listening socket under temporary resource pressure.
+- Create the thread of the next client before it connects, so that a client can
+  still connect when the host process has run out of memory.
 - Synchronize listener startup and report bind/listen/thread failures to the
   caller instead of advertising an unavailable service.
 - Detach clients before waiting for their threads during shutdown so network

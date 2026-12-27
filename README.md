@@ -57,8 +57,9 @@ mapped base, and creates a SceLibKernel mspace over that block. `malloc`,
 mspace before freeing the memblock.
 
 This memory is charged to the host process's normal Sysmem budget.
-VitaCompanion does not reserve a dormant thread stack or create a separate
-memory domain.
+VitaCompanion does not create a separate memory domain. The FTP server always
+keeps the thread of the next client ready, with its 16 KiB stack, so that a
+client can still connect when the host process has run out of memory.
 
 # Build configuration
 
