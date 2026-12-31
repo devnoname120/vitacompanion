@@ -1,5 +1,6 @@
 #include "transfer_pool.h"
 
+#include <psp2/kernel/sysmem.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,12 +11,14 @@
 
 typedef struct {
 	void *buffer;
+	SceUID memblock; /* of the buffer; the one of slot 0 is on the heap */
 	int in_use;
 	int direction;
 	char path_key[FTPVITA_TRANSFER_KEY_MAX];
 } ftpvita_transfer_slot_t;
 
 static SceUID transfer_pool_mutex = -1;
+static size_t transfer_buffer_size;
 static ftpvita_transfer_slot_t transfer_slots[FTPVITA_TRANSFER_POOL_SLOTS];
 
 static void transfer_pool_clear(void)
@@ -24,10 +27,44 @@ static void transfer_pool_clear(void)
 
 	for (index = 0; index < FTPVITA_TRANSFER_POOL_SLOTS; ++index) {
 		transfer_slots[index].buffer = NULL;
+		transfer_slots[index].memblock = -1;
 		transfer_slots[index].in_use = 0;
 		transfer_slots[index].direction = FTPVITA_TRANSFER_READ;
 		transfer_slots[index].path_key[0] = '\0';
 	}
+}
+
+/* The buffer of slot 0 is always there, so that one transfer is possible
+ * however little memory the host process has left. The others are only there
+ * during their transfer. */
+static int transfer_slot_alloc(ftpvita_transfer_slot_t *slot)
+{
+	SceUID memblock;
+
+	if (slot->buffer)
+		return 0;
+
+	memblock = sceKernelAllocMemBlock("FTPVita_transfer_buffer",
+		SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,
+		(transfer_buffer_size + 0xFFF) & ~(size_t)0xFFF, NULL);
+	if (memblock < 0)
+		return memblock;
+	if (sceKernelGetMemBlockBase(memblock, &slot->buffer) < 0) {
+		sceKernelFreeMemBlock(memblock);
+		slot->buffer = NULL;
+		return -1;
+	}
+	slot->memblock = memblock;
+	return 0;
+}
+
+static void transfer_slot_free(ftpvita_transfer_slot_t *slot)
+{
+	if (slot->memblock < 0)
+		return;
+	sceKernelFreeMemBlock(slot->memblock);
+	slot->memblock = -1;
+	slot->buffer = NULL;
 }
 
 static uint32_t transfer_unicode_upper(uint32_t value)
@@ -231,7 +268,6 @@ static int transfer_path_key(const char *path, char *key, size_t key_size)
 
 int ftpvita_transfer_pool_init(size_t buffer_size)
 {
-	unsigned int index;
 	SceUID mutex;
 
 	if (buffer_size == 0 || transfer_pool_mutex >= 0)
@@ -242,19 +278,13 @@ int ftpvita_transfer_pool_init(size_t buffer_size)
 		return mutex;
 
 	transfer_pool_clear();
-	transfer_pool_mutex = mutex;
-	for (index = 0; index < FTPVITA_TRANSFER_POOL_SLOTS; ++index) {
-		transfer_slots[index].buffer = malloc(buffer_size);
-		if (!transfer_slots[index].buffer) {
-			unsigned int cleanup_index;
-			for (cleanup_index = 0; cleanup_index < index; ++cleanup_index)
-				free(transfer_slots[cleanup_index].buffer);
-			transfer_pool_clear();
-			sceKernelDeleteMutex(transfer_pool_mutex);
-			transfer_pool_mutex = -1;
-			return -1;
-		}
+	transfer_buffer_size = buffer_size;
+	transfer_slots[0].buffer = malloc(buffer_size);
+	if (!transfer_slots[0].buffer) {
+		sceKernelDeleteMutex(mutex);
+		return -1;
 	}
+	transfer_pool_mutex = mutex;
 
 	return 0;
 }
@@ -269,7 +299,8 @@ void ftpvita_transfer_pool_fini(void)
 
 	transfer_pool_mutex = -1;
 	for (index = 0; index < FTPVITA_TRANSFER_POOL_SLOTS; ++index)
-		free(transfer_slots[index].buffer);
+		transfer_slot_free(&transfer_slots[index]);
+	free(transfer_slots[0].buffer);
 	transfer_pool_clear();
 	sceKernelDeleteMutex(mutex);
 }
@@ -309,6 +340,8 @@ int ftpvita_transfer_pool_acquire(const char *path, int direction,
 
 	for (index = 0; index < FTPVITA_TRANSFER_POOL_SLOTS; ++index) {
 		if (!transfer_slots[index].in_use) {
+			if (transfer_slot_alloc(&transfer_slots[index]) < 0)
+				break;
 			transfer_slots[index].in_use = 1;
 			transfer_slots[index].direction = direction;
 			strcpy(transfer_slots[index].path_key, path_key);
@@ -330,6 +363,7 @@ void ftpvita_transfer_pool_release(unsigned int slot)
 	if (sceKernelLockMutex(transfer_pool_mutex, 1, NULL) < 0)
 		return;
 
+	transfer_slot_free(&transfer_slots[slot]);
 	transfer_slots[slot].in_use = 0;
 	transfer_slots[slot].direction = FTPVITA_TRANSFER_READ;
 	transfer_slots[slot].path_key[0] = '\0';

@@ -37,12 +37,30 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                 )
             )
 
+            (include / "sysmem.h").write_text(
+                textwrap.dedent(
+                    """
+                    #pragma once
+
+                    #include <psp2/kernel/threadmgr.h>
+
+                    #define SCE_KERNEL_MEMBLOCK_TYPE_USER_RW 7
+
+                    SceUID sceKernelAllocMemBlock(const char *name, int type,
+                        unsigned int size, void *option);
+                    int sceKernelGetMemBlockBase(SceUID uid, void **base);
+                    int sceKernelFreeMemBlock(SceUID uid);
+                    """
+                )
+            )
+
             harness = tmp / "transfer_pool_harness.c"
             harness.write_text(
                 textwrap.dedent(
                     r"""
                     #include "transfer_pool.h"
 
+                    #include <psp2/kernel/sysmem.h>
                     #include <psp2/kernel/threadmgr.h>
                     #include <stdint.h>
                     #include <stdio.h>
@@ -59,6 +77,13 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                     static int lock_result;
                     static int lock_calls;
                     static int unlock_calls;
+
+                    /* Memblock i has UID 100 + i. */
+                    static unsigned char blocks[3][4096];
+                    static int block_used[3];
+                    static int block_calls;
+                    static int no_memory;
+                    static int base_fails;
 
                     static void expect(int condition, int code)
                     {
@@ -80,6 +105,53 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                         lock_calls = 0;
                         unlock_calls = 0;
                         memset(storage, 0, sizeof(storage));
+                        memset(block_used, 0, sizeof(block_used));
+                        block_calls = 0;
+                        no_memory = 0;
+                        base_fails = 0;
+                    }
+
+                    static int blocks_used(void)
+                    {
+                        return block_used[0] + block_used[1] + block_used[2];
+                    }
+
+                    SceUID sceKernelAllocMemBlock(const char *name, int type,
+                        unsigned int size, void *option)
+                    {
+                        int index;
+
+                        (void)name;
+                        (void)option;
+                        expect(type == SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, 2);
+                        expect(size == 4096, 3);
+                        ++block_calls;
+                        if (no_memory)
+                            return -5;
+                        for (index = 0; index < 3; ++index) {
+                            if (!block_used[index]) {
+                                block_used[index] = 1;
+                                return 100 + index;
+                            }
+                        }
+                        expect(0, 4);
+                        return -1;
+                    }
+
+                    int sceKernelGetMemBlockBase(SceUID uid, void **base)
+                    {
+                        expect(uid >= 100 && uid < 103 && block_used[uid - 100], 5);
+                        if (base_fails)
+                            return -6;
+                        *base = blocks[uid - 100];
+                        return 0;
+                    }
+
+                    int sceKernelFreeMemBlock(SceUID uid)
+                    {
+                        expect(uid >= 100 && uid < 103 && block_used[uid - 100], 6);
+                        block_used[uid - 100] = 0;
+                        return 0;
                     }
 
                     void *pool_test_malloc(size_t size)
@@ -140,7 +212,7 @@ class TransferPoolRuntimeTests(unittest.TestCase):
 
                         reset_mocks();
                         expect(ftpvita_transfer_pool_init(64) == 0, 10);
-                        expect(allocation_calls == FTPVITA_TRANSFER_POOL_SLOTS, 11);
+                        expect(allocation_calls == 1 && block_calls == 0, 11);
                         expect(create_mutex_calls == 1, 12);
                         expect(ftpvita_transfer_pool_available() == 4, 13);
 
@@ -155,6 +227,7 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                                 expect(buffers[index] != buffers[index - 1], 40 + index);
                         }
                         expect(ftpvita_transfer_pool_available() == 0, 50);
+                        expect(buffers[0] == storage[0] && blocks_used() == 3, 14);
                         expect(ftpvita_transfer_pool_acquire("/fifth",
                             FTPVITA_TRANSFER_WRITE, &buffers[4], &slots[4]) ==
                             FTPVITA_TRANSFER_NO_SLOT, 51);
@@ -162,6 +235,7 @@ class TransferPoolRuntimeTests(unittest.TestCase):
 
                         ftpvita_transfer_pool_release(slots[1]);
                         expect(ftpvita_transfer_pool_available() == 1, 53);
+                        expect(blocks_used() == 2, 15);
                         expect(ftpvita_transfer_pool_acquire("/replacement",
                             FTPVITA_TRANSFER_WRITE, &buffers[4], &slots[4]) ==
                             FTPVITA_TRANSFER_OK, 54);
@@ -173,9 +247,56 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                         ftpvita_transfer_pool_release(slots[3]);
                         ftpvita_transfer_pool_release(slots[4]);
                         expect(ftpvita_transfer_pool_available() == 4, 57);
+                        expect(blocks_used() == 0 && free_calls == 0, 16);
                         ftpvita_transfer_pool_fini();
-                        expect(free_calls == 4, 58);
+                        expect(allocation_calls == 1 && free_calls == 1, 58);
                         expect(delete_mutex_calls == 1, 59);
+                    }
+
+                    static void test_one_transfer_needs_no_memory(void)
+                    {
+                        void *first = NULL;
+                        void *second = NULL;
+                        unsigned int first_slot = 0;
+                        unsigned int second_slot = 0;
+                        int round;
+
+                        reset_mocks();
+                        expect(ftpvita_transfer_pool_init(64) == 0, 120);
+                        no_memory = 1;
+                        for (round = 0; round < 3; ++round) {
+                            expect(ftpvita_transfer_pool_acquire("/a",
+                                FTPVITA_TRANSFER_WRITE, &first, &first_slot) ==
+                                FTPVITA_TRANSFER_OK, 121);
+                            expect(first == storage[0], 122);
+                            expect(ftpvita_transfer_pool_acquire("/b",
+                                FTPVITA_TRANSFER_WRITE, &second, &second_slot) ==
+                                FTPVITA_TRANSFER_NO_SLOT, 123);
+                            expect(second == NULL &&
+                                second_slot == FTPVITA_TRANSFER_INVALID_SLOT, 124);
+                            ftpvita_transfer_pool_release(first_slot);
+                        }
+
+                        /* Another one works again as soon as there is memory. */
+                        no_memory = 0;
+                        expect(ftpvita_transfer_pool_acquire("/a",
+                            FTPVITA_TRANSFER_WRITE, &first, &first_slot) ==
+                            FTPVITA_TRANSFER_OK, 125);
+                        base_fails = 1;
+                        expect(ftpvita_transfer_pool_acquire("/b",
+                            FTPVITA_TRANSFER_WRITE, &second, &second_slot) ==
+                            FTPVITA_TRANSFER_NO_SLOT, 126);
+                        expect(second == NULL && blocks_used() == 0, 127);
+                        base_fails = 0;
+                        expect(ftpvita_transfer_pool_acquire("/b",
+                            FTPVITA_TRANSFER_WRITE, &second, &second_slot) ==
+                            FTPVITA_TRANSFER_OK, 128);
+                        expect(second == blocks[0], 129);
+                        expect(lock_calls == unlock_calls, 130);
+
+                        /* Nothing is left even if transfers were not released. */
+                        ftpvita_transfer_pool_fini();
+                        expect(blocks_used() == 0 && free_calls == 1, 131);
                     }
 
                     static void test_path_conflicts(void)
@@ -355,10 +476,10 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                         unsigned int slot = 99;
 
                         reset_mocks();
-                        fail_allocation_at = 2;
+                        fail_allocation_at = 0;
                         expect(ftpvita_transfer_pool_init(64) < 0, 70);
-                        expect(allocation_calls == 3, 71);
-                        expect(free_calls == 2, 72);
+                        expect(allocation_calls == 1, 71);
+                        expect(free_calls == 0, 72);
                         expect(delete_mutex_calls == 1, 73);
                         expect(ftpvita_transfer_pool_available() == 0, 74);
 
@@ -395,6 +516,7 @@ class TransferPoolRuntimeTests(unittest.TestCase):
                     int main(void)
                     {
                         test_capacity_and_reuse();
+                        test_one_transfer_needs_no_memory();
                         test_path_conflicts();
                         test_path_alias_conflicts();
                         test_failure_cleanup_and_validation();
@@ -476,7 +598,6 @@ class ProductionTransferPoolIntegrationTests(unittest.TestCase):
         self.assertNotIn("towupper(", pool)
         self.assertIn("four", readme.lower())
         self.assertIn("64 KiB", readme)
-        self.assertIn("256 KiB", readme)
         self.assertIn("450 Transfer slot unavailable", readme)
         self.assertIn("Unicode case variants", readme)
         self.assertIn("omitted slash after the device colon", readme)
