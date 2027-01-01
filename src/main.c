@@ -14,6 +14,7 @@
 #include "log.h"
 #include "net.h"
 #include "nosleep.h"
+#include "recover.h"
 #include "usb.h"
 
 extern SceUID net_thid;
@@ -72,6 +73,10 @@ int __unused module_start(SceSize argc, const void* args)
     result = usb_start();
     LOG("usb_start: 0x%08X\n", result);
 
+    /* Before SceShell looks at why the console was turned on. */
+    result = recover_start();
+    LOG("recover_start: 0x%08X\n", result);
+
     LOG("VitaCompanion worker started\n");
     return SCE_KERNEL_START_SUCCESS;
 }
@@ -84,6 +89,7 @@ int __unused module_stop(SceSize argc, const void* args)
     run = 0;
     sceKernelWaitThreadEnd(net_thid, NULL, NULL);
 
+    recover_end();
     usb_end();
     net_end();
     nosleep_end();

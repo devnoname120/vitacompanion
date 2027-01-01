@@ -29,3 +29,7 @@ vitacompanion_kernel:
         - vitaCompanionKernelLoadModule
         - vitaCompanionKernelUnloadModule
         - vitaCompanionKernelAutoloadModule
+        - vitaCompanionKernelSysconRead
+        - vitaCompanionKernelSysconChange
+        - vitaCompanionKernelRecoverSet
+        - vitaCompanionKernelRecoverState

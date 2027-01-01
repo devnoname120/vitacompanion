@@ -38,7 +38,7 @@ static SceUID nosleep_thid = -1;
 static volatile nosleep_mode mode = NOSLEEP_ALWAYS;
 static volatile bool sleep_requested;
 static volatile int standby_countdown;
-static bool button_only_screen;
+static volatile bool button_only_screen;
 
 bool nosleep_parse_mode(const char *name, nosleep_mode *value)
 {
@@ -180,6 +180,17 @@ int nosleep_set_mode(nosleep_mode new_mode)
 {
     mode = new_mode;
     return config_set(CONFIG_KEY, names[new_mode]);
+}
+
+int nosleep_set_button(bool only_screen)
+{
+    button_only_screen = only_screen;
+    return config_set(BUTTON_KEY, only_screen ? "screen" : "standby");
+}
+
+bool nosleep_button_only_screen(void)
+{
+    return button_only_screen;
 }
 
 void nosleep_request_standby(void)

@@ -73,6 +73,10 @@ add_executable(vitacompanion_kernel
         kernel/reboot.h
         kernel/recording.c
         kernel/recording.h
+        kernel/recover.c
+        kernel/recover.h
+        kernel/syscon.c
+        kernel/syscon.h
         kernel/threadmgr_event_flag_list.S
         kernel/ctrl_active_process.S
         kernel/touch_patch.c
@@ -98,6 +102,11 @@ target_link_libraries(vitacompanion_kernel
   SceModulemgrForDriver_stub
   SceSysconForDriver_stub
   SceThreadmgrForDriver_stub
+  SceRtcForDriver_stub
+  ScePowerForDriver_stub
+  SceDebugForDriver_stub
+  SceDipswForDriver_stub
+  SceIofilemgrForDriver_stub
   SceCpuForDriver_stub
   SceSysclibForDriver_stub
   SceUdcdForDriver_stub
@@ -143,11 +152,16 @@ add_executable(vitacompanion
         src/record.c
         src/record.h
         src/record_format.c
+        src/recover.c
+        src/recover.h
         src/command_limits.h
         src/screenshot.c
         src/screenshot.h
         src/screenshot_resolve.c
         src/screenshot_resolve.h
+        src/settings.c
+        src/settings.h
+        src/syscon.c
         src/sha1.c
         src/sha1.h
         src/input.c

@@ -146,6 +146,29 @@ class CommandFeatureTests(unittest.TestCase):
                 return true;
             }
 
+            void cmd_config(char **arg_list, size_t arg_count, char *res_msg)
+            {
+                (void)arg_list;
+                (void)arg_count;
+                (void)res_msg;
+            }
+
+            void cmd_syscon(char **arg_list, size_t arg_count, char *res_msg)
+            {
+                (void)arg_list;
+                (void)arg_count;
+                (void)res_msg;
+            }
+
+            bool validate_syscon(char **arg_list, size_t arg_count,
+                char *res_msg)
+            {
+                (void)arg_list;
+                (void)arg_count;
+                (void)res_msg;
+                return true;
+            }
+
             void cmd_usb(char **arg_list, size_t arg_count, char *res_msg)
             {
                 (void)arg_list;
@@ -210,6 +233,7 @@ class CommandFeatureTests(unittest.TestCase):
                 return 0;
             }
             int reboot_request(void) { return 0; }
+            void recover_expect_reboot(void) { }
             static int screenshot_result;
             static int start_result;
             static int stop_result;
@@ -233,10 +257,10 @@ class CommandFeatureTests(unittest.TestCase):
                 char response[2048] = {0};
                 const char expected[] =
                     "Command   \t\tDescription\n"
+                    "config    \t\tShow or change what is kept across reboots\n"
                     "help      \t\tDisplay this help screen\n"
                     "kmod      \t\tLoad, unload or reload a kernel plugin\n"
                     "launch    \t\tLaunch an app by Title ID\n"
-                    "nosleep   \t\tControl automatic suspend prevention\n"
                     "press     \t\tPress or position a synthetic input\n"
                     "promote   \t\tPromote an extracted app directory\n"
                     "quit      \t\tQuit an app by Title ID, or all apps\n"
@@ -246,9 +270,10 @@ class CommandFeatureTests(unittest.TestCase):
                     "screen    \t\tTurn the screen on or off: the app goes on\n"
                     "screenshot\t\tRequest a native screenshot\n"
                     "standby   \t\tPut the console in standby mode\n"
+                    "syscon    \t\tRead or change the power settings of Syscon\n"
                     "umod      \t\tLoad, unload or reload a user plugin, in SceShell or an app\n"
                     "uninstall \t\tUninstall an app by Title ID\n"
-                    "usb       \t\tControl the USB connection: on, off, auto, manual, video or status\n"
+                    "usb       \t\tControl the USB connection: on, off, video or status\n"
                     "version   \t\tDisplay the Vita Companion version\n"
                     "wait      \t\tWait for a duration such as 100ms or 3s\n";
 
@@ -595,7 +620,7 @@ class CommandFeatureTests(unittest.TestCase):
         self.assertNotIn("ksceGUID", kernel_source)
         self.assertNotIn("vitacompanion_reboot_initialize",
                          kernel_main_source)
-        self.assertIn("VITACOMPANION_KERNEL_ABI_VERSION 5", public_header)
+        self.assertIn("VITACOMPANION_KERNEL_ABI_VERSION 6", public_header)
         self.assertIn("vitaCompanionKernelRequestReboot", public_header)
         self.assertIn("vitaCompanionKernelForceReboot", public_header)
         self.assertIn("vitaCompanionKernelRequestReboot", exports)

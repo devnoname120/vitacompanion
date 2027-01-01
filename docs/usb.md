@@ -5,8 +5,9 @@ and files can go through the cable when there is no Wi-Fi. Windows 10 and
 later, macOS and Linux need no driver. `usb off` restores the stock USB driver
 (content manager).
 
-`usb auto` also does it 15 seconds after every boot, and `usb manual` undoes
-that. This is kept in `ur0:tai/vitacompanion.cfg` as `usb=auto` or `usb=manual`.
+`config usb auto` also does it 15 seconds after every boot, and `config usb manual`
+undoes that (`usb auto` and `usb manual` still work). This is kept in
+`ur0:tai/vitacompanion.cfg` as `usb=auto` or `usb=manual`.
 `usb status` shows the current state.
 
 `tools/vcusb.py` is the client. It needs Python 3.8 and nothing else:

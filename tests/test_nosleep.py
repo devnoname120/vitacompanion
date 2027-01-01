@@ -237,6 +237,11 @@ class NosleepTests(unittest.TestCase):
             assert(nosleep_set_mode(NOSLEEP_NEVER) == -28);
             assert(nosleep_get_mode() == NOSLEEP_NEVER);""")
 
+    def test_power_button_setting(self):
+        source = (ROOT / "src" / "nosleep.c").read_text()
+
+        self.assertIn('config_set(BUTTON_KEY, only_screen ? "screen"', source)
+
     def test_saved_values(self):
         self.run_scenario("return 0;", """
             static const struct { const char *text; nosleep_mode mode; }

@@ -17,5 +17,8 @@ int nosleep_set_mode(nosleep_mode mode);
 nosleep_mode nosleep_get_mode(void);
 bool nosleep_parse_mode(const char *name, nosleep_mode *mode);
 const char *nosleep_mode_name(nosleep_mode mode);
+/* The power button only turns the screen off. Also saves it. */
+int nosleep_set_button(bool only_screen);
+bool nosleep_button_only_screen(void);
 /* Puts the console in standby in a moment, once the reply is out. */
 void nosleep_request_standby(void);

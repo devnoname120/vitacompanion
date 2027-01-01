@@ -141,6 +141,7 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 
 | Command   | Arguments                       | Explanation                  |
 | --------- | ------------------------------- | ---------------------------- |
+| `config`  | none, `<setting>` or `<setting> <value>` | show or change what is kept across reboots, see [Settings](#settings) |
 | `help`    | none                            | display the help screen      |
 | `kmod`    | `load`, `unload` or `reload`    | load or unload a kernel plugin without rebooting, see [Plugins](#plugins) |
 | `launch`  | `<TITLEID>`                     | launch an application by id e.g. `launch VHBB00001` to launch the [Vita Homebrew Browser](https://github.com/devnoname120/vhbb) |
@@ -154,18 +155,42 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `screen`     | `on` or `off`                   | turn the screen on or off. Only the OLED or LCD goes dark: the app goes on running, for example to be shown on a PC. The power button turns it back on too |
 | `screenshot` | none                            | request a native screenshot without simulating buttons |
 | `standby`    | none                            | put the console in standby mode, as in the power menu. It cannot be reached before someone wakes it up |
+| `syscon`     | `check`, `dump`, `show`, `enable`, `disable` or `restore` | read or change the power settings of Syscon, see [Automatic power-on](#automatic-power-on) |
 | `umod`       | `load`, `unload` or `reload`    | load or unload a user plugin without rebooting, see [Plugins](#plugins) |
 | `uninstall`  | `<TITLEID>`                     | uninstall an application by id |
-| `usb`        | `on`, `off`, `auto`, `manual`, `video` or `status` | use the USB cable instead of Wi-Fi, see [docs/usb.md](docs/usb.md) |
+| `usb`        | `on`, `off`, `video` or `status` | use the USB cable instead of Wi-Fi, see [docs/usb.md](docs/usb.md) |
 | `version`    | none                            | display the loaded Vita Companion module version |
 | `wait`    | duration ending in `ms` or `s`  | wait before executing the next chained command |
 
 `wait` accepts integer durations such as `wait 1000ms` and `wait 3s`.
 
+### Settings
+
+`config` lists the settings, `config <setting>` explains the current value, and
+`config <setting> <value>` changes it:
+
+| Setting | Values | Explanation |
+| ------- | ------ | ----------- |
+| `nosleep` | `never`, `plugged`, `battery` or `always` | when to keep the console awake, see [No-sleep](#no-sleep) |
+| `powerbutton` | `standby` or `screen` | what the power button does, see [No-sleep](#no-sleep) |
+| `recover` | `on`, `off`, `freeze` or `crash` | turn the console back on after a crash, see [Automatic power-on](#automatic-power-on) |
+| `usb` | `auto` or `manual` | whether to use the USB cable from every boot on, see [docs/usb.md](docs/usb.md) |
+
+```
+echo 'config nosleep plugged' | nc IP_TO_PSVITA 1338
+```
+
+They are kept in `ur0:tai/vitacompanion.cfg`. This file can also be edited by
+hand, on Windows too, and is read at boot. Lines that start with `#` are comments:
+
+```
+nosleep=plugged
+```
+
 ### No-sleep
 
 By default the console does not go to sleep by itself, so that it stays
-reachable. `nosleep` changes when:
+reachable. `config nosleep` changes when (`nosleep`, its name before, still works):
 
 | Mode | The console stays awake |
 | ---- | ----------------------- |
@@ -174,24 +199,45 @@ reachable. `nosleep` changes when:
 | `battery` | while it is plugged in, or its battery has 20% or more |
 | `always` or `on` | always (the default) |
 
-The mode is kept across reboots, in `ur0:tai/vitacompanion.cfg`. This file can
-also be edited by hand, on Windows too, and is read at boot. Lines that start
-with `#` are comments:
-
-```
-nosleep=plugged
-```
-
 The power button puts the console in standby mode in every mode, about 15 seconds
 after the screen turned off. To only turn off the screen with it, and keep the
-console awake, add this line to `ur0:tai/vitacompanion.cfg` and reboot:
-
-```
-powerbutton=screen
-```
+console awake, use `config powerbutton screen`.
 
 The system still locks the console and stops the app then. `screen off` does
 neither, and `standby` always puts the console in standby mode.
+
+### Automatic power-on
+
+The console can turn itself back on after a crash, and when a charger is plugged
+in. All of it is off by default. The recovery from crashes was tried on a PCH-1000
+with 3.65, on battery, and the start with a charger too. What was not tried yet is
+listed in [docs/auto-power-on.md](docs/auto-power-on.md#results).
+
+| Command | Effect |
+| ------- | ------ |
+| `config recover on` | restart after a total freeze, stuck threads or a crash of SceShell, on battery too |
+| `config recover freeze` or `config recover crash` | only the first, or only the others |
+| `config recover off` | as if VitaCompanion were not there (the default) |
+| `config recover` | what would happen right now |
+| `syscon check` | compare the settings of Syscon with the expected ones. Changes nothing |
+| `syscon dump` | send a copy of all its settings. Changes nothing |
+| `syscon show` | show what was changed |
+| `syscon enable charger` | turn on whenever a charger is plugged in |
+| `syscon enable chargehold` | do not wake up to charge on a computer, which could get in the way of `recover` |
+| `syscon enable alarm` | let `recover` also work after a kernel crash |
+| `syscon disable ...` | undo one or more of these three |
+| `syscon restore` | put the original settings back |
+
+After 3 automatic
+starts in a row it pauses until the console has been on for 5 minutes. `reboot` does
+not count as one, and starts the count again. A console
+that you turn off on battery stays off, and so does one that crashes with less
+than 20% of battery and no charger.
+
+`syscon enable` writes to the flash of Syscon, the chip that handles power, and
+stays even without VitaCompanion. It refuses if the settings are not the expected
+ones. With `charger`, the console cannot be turned off while a charger is plugged
+in: it starts again.
 
 ### Plugins
 

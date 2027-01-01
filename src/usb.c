@@ -421,7 +421,7 @@ static void handle_request(usb_request *request)
     }
 }
 
-static int auto_enabled(void)
+int usb_is_automatic(void)
 {
     char value[16];
     SceIoStat stat;
@@ -454,7 +454,7 @@ static int usb_thread(unsigned int args, void *argp)
     (void)args;
     (void)argp;
 
-    if (auto_enabled())
+    if (usb_is_automatic())
     {
         int waited;
 
@@ -571,6 +571,6 @@ void cmd_usb(char **arg_list, size_t arg_count, char *res_msg)
             state & VITACOMPANION_USB_ACTIVE ? "on" : "off",
             state & VITACOMPANION_USB_CONNECTED ?
                 "connected" : "not connected",
-            auto_enabled() ? "at boot" : "manually");
+            usb_is_automatic() ? "at boot" : "manually");
     }
 }

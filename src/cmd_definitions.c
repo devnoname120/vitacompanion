@@ -6,8 +6,10 @@
 #include "parser.h"
 #include "promote.h"
 #include "reboot.h"
+#include "recover.h"
 #include "screenshot.h"
 #include "record.h"
+#include "settings.h"
 #include "command_limits.h"
 #include "usb.h"
 #include "version.h"
@@ -33,10 +35,12 @@ static bool append_help_line(char **cursor, size_t *remaining,
     const char *description);
 
 const cmd_definition cmd_definitions[] = {
+    {.name = "config", .description = "Show or change what is kept across reboots", .min_arg_count = 0, .max_arg_count = 2, .validator = NULL, .executor = &cmd_config},
     {.name = "help", .description = "Display this help screen", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_help},
     {.name = "kmod", .description = "Load, unload or reload a kernel plugin", .min_arg_count = 2, .max_arg_count = 3, .validator = &validate_plugin, .executor = &cmd_plugin},
     {.name = "launch", .description = "Launch an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_launch},
-    {.name = "nosleep", .description = "Control automatic suspend prevention", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_nosleep},
+    /* `config nosleep` before 1.14, still there for scripts. */
+    {.name = "nosleep", .description = NULL, .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_nosleep},
     {.name = "press", .description = "Press or position a synthetic input", .min_arg_count = 1, .max_arg_count = 4, .validator = &validate_press, .executor = &cmd_press},
     {.name = "promote", .description = "Promote an extracted app directory", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_promote},
     {.name = "quit", .description = "Quit an app by Title ID, or all apps", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_quit},
@@ -46,9 +50,10 @@ const cmd_definition cmd_definitions[] = {
     {.name = "screen", .description = "Turn the screen on or off: the app goes on", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
     {.name = "screenshot", .description = "Request a native screenshot", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_screenshot},
     {.name = "standby", .description = "Put the console in standby mode", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_standby},
+    {.name = "syscon", .description = "Read or change the power settings of Syscon", .min_arg_count = 1, .max_arg_count = 4, .validator = &validate_syscon, .executor = &cmd_syscon},
     {.name = "umod", .description = "Load, unload or reload a user plugin, in SceShell or an app", .min_arg_count = 2, .max_arg_count = 4, .validator = &validate_plugin, .executor = &cmd_plugin},
     {.name = "uninstall", .description = "Uninstall an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_uninstall},
-    {.name = "usb", .description = "Control the USB connection: on, off, auto, manual, video or status", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_usb},
+    {.name = "usb", .description = "Control the USB connection: on, off, video or status", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_usb},
     {.name = "version", .description = "Display the Vita Companion version", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_version},
     {.name = "wait", .description = "Wait for a duration such as 100ms or 3s", .min_arg_count = 1, .max_arg_count = 1, .validator = &validate_wait, .executor = &cmd_wait}
 };
@@ -78,7 +83,7 @@ void cmd_help(char **arg_list, size_t arg_count, char *res_msg) {
   for (size_t i = 0; i < COUNT_OF(cmd_definitions); ++i) {
     size_t cmd_length = strlen(cmd_definitions[i].name);
 
-    if (cmd_length > longest_cmd) {
+    if (cmd_definitions[i].description && cmd_length > longest_cmd) {
       longest_cmd = cmd_length;
     }
   }
@@ -88,6 +93,9 @@ void cmd_help(char **arg_list, size_t arg_count, char *res_msg) {
     return;
 
   for (size_t i = 0; i < COUNT_OF(cmd_definitions); ++i) {
+    /* An old name, which still works. */
+    if (!cmd_definitions[i].description)
+      continue;
     if (!append_help_line(&cursor, &remaining, longest_cmd,
         cmd_definitions[i].name, cmd_definitions[i].description))
       return;
@@ -192,6 +200,7 @@ void cmd_reboot(char **arg_list, size_t arg_count, char *res_msg) {
   (void)arg_list;
   (void)arg_count;
 
+  recover_expect_reboot();
   reboot_request();
   strcpy(res_msg, "Rebooting...\n");
 }

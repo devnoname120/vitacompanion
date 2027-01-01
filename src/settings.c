@@ -1,0 +1,87 @@
+/* `config`: shows and changes the settings that are kept across reboots. Each
+ * one belongs to the file that uses it. */
+#include "settings.h"
+
+#include "cmd_definitions.h"
+#include "command_limits.h"
+#include "nosleep.h"
+#include "recover.h"
+#include "usb.h"
+
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+  const char *name; /* also in the file */
+  const char *(*value)(void);
+  cmd_executor *executor; /* "status" describes it, anything else sets it */
+} setting;
+
+static const char *nosleep_value(void) {
+  return nosleep_mode_name(nosleep_get_mode());
+}
+
+static const char *button_value(void) {
+  return nosleep_button_only_screen() ? "screen" : "standby";
+}
+
+static const char *usb_value(void) {
+  return usb_is_automatic() ? "auto" : "manual";
+}
+
+static void set_button(char **arg_list, size_t arg_count, char *res_msg) {
+  const char *value = arg_list[1];
+  char error[48] = "";
+  int result = 0;
+
+  (void)arg_count;
+  if (!strcmp(value, "screen") || !strcmp(value, "standby")) {
+    result = nosleep_set_button(!strcmp(value, "screen"));
+  } else if (strcmp(value, "status")) {
+    strcpy(res_msg, "Error: value should be 'standby' or 'screen'\n");
+    return;
+  }
+  if (result < 0)
+    snprintf(error, sizeof(error), "Error: could not save it (0x%08X).\n", (unsigned int)result);
+  snprintf(res_msg, CMD_RESPONSE_MAX, "%s%s", nosleep_button_only_screen() ?
+    "The power button only turns off the screen.\n" :
+    "The power button puts the console in standby mode.\n", error);
+}
+
+/* `usb` also has actions, which are not settings. */
+static void set_usb(char **arg_list, size_t arg_count, char *res_msg) {
+  const char *value = arg_list[1];
+
+  if (strcmp(value, "auto") && strcmp(value, "manual") && strcmp(value, "status"))
+    strcpy(res_msg, "Error: value should be 'auto' or 'manual'\n");
+  else
+    cmd_usb(arg_list, arg_count, res_msg);
+}
+
+static const setting settings[] = {
+  {"nosleep", nosleep_value, cmd_nosleep},
+  {"powerbutton", button_value, set_button},
+  {"recover", recover_mode_name, cmd_recover},
+  {"usb", usb_value, set_usb},
+};
+
+#define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
+
+void cmd_config(char **arg_list, size_t arg_count, char *res_msg) {
+  char *arguments[] = {arg_count > 1 ? arg_list[1] : NULL, arg_count > 2 ? arg_list[2] : "status"};
+  size_t i;
+
+  res_msg[0] = '\0';
+  if (arg_count == 1) {
+    for (i = 0; i < SETTING_COUNT; ++i)
+      snprintf(res_msg + strlen(res_msg), 64, "%s=%s\n", settings[i].name, settings[i].value());
+    return;
+  }
+  for (i = 0; i < SETTING_COUNT; ++i) {
+    if (!strcmp(arguments[0], settings[i].name)) {
+      settings[i].executor(arguments, 2, res_msg);
+      return;
+    }
+  }
+  strcpy(res_msg, "Error: setting should be 'nosleep', 'powerbutton', 'recover' or 'usb'\n");
+}

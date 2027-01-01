@@ -6,7 +6,9 @@
 #include "module.h"
 #include "panel.h"
 #include "reboot.h"
+#include "recover.h"
 #include "recording.h"
+#include "syscon.h"
 #include "usb.h"
 
 #include <psp2kern/ctrl.h>
@@ -689,6 +691,66 @@ int vitaCompanionKernelForceReboot(void)
     return vitacompanion_reboot_force_syscon();
 }
 
+int vitaCompanionKernelSysconRead(int item, unsigned int offset, void *buffer,
+    unsigned int size)
+{
+    uint8_t data[VITACOMPANION_SYSCON_MAX_READ];
+    uint32_t sys;
+    int result;
+
+    ENTER_SYSCALL(sys);
+    result = vitacompanion_syscon_read(item, offset, data, size);
+    if (result > 0)
+    {
+        int copied = ksceKernelCopyToUser(buffer, data, result);
+
+        if (copied < 0)
+            result = copied;
+    }
+    EXIT_SYSCALL(sys);
+    return result;
+}
+
+int vitaCompanionKernelSysconChange(unsigned int bits, unsigned int values,
+    vitacompanion_syscon_change *change)
+{
+    vitacompanion_syscon_change data;
+    uint32_t sys;
+    int copied;
+    int result;
+
+    ENTER_SYSCALL(sys);
+    result = vitacompanion_syscon_apply(bits, values, &data);
+    /* Also after an error: it says what was there before. */
+    copied = ksceKernelCopyToUser(change, &data, sizeof(data));
+    if (result >= 0 && copied < 0)
+        result = copied;
+    EXIT_SYSCALL(sys);
+    return result;
+}
+
+int vitaCompanionKernelRecoverSet(unsigned int flags)
+{
+    uint32_t sys;
+    int result;
+
+    ENTER_SYSCALL(sys);
+    result = vitacompanion_recover_set(flags);
+    EXIT_SYSCALL(sys);
+    return result;
+}
+
+int vitaCompanionKernelRecoverState(void)
+{
+    uint32_t sys;
+    int result;
+
+    ENTER_SYSCALL(sys);
+    result = vitacompanion_recover_state();
+    EXIT_SYSCALL(sys);
+    return result;
+}
+
 int vitaCompanionKernelRecordStart(void)
 {
     unsigned int waited;
@@ -796,6 +858,7 @@ int module_stop(SceSize argc, const void *args)
     (void)argc;
     (void)args;
 
+    vitacompanion_recover_term();
     vitacompanion_module_term();
     vitacompanion_usb_term();
 
