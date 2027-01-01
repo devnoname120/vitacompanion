@@ -27,6 +27,8 @@ vitacompanion_kernel:
         - vitaCompanionKernelGetPlayer2
         - vitaCompanionKernelSetPanel
         - vitaCompanionKernelPollScreen
+        - vitaCompanionKernelSettings
+        - vitaCompanionKernelSettingsPoll
         - vitaCompanionKernelLoadModule
         - vitaCompanionKernelUnloadModule
         - vitaCompanionKernelAutoloadModule

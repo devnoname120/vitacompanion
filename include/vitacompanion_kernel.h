@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 
-#define VITACOMPANION_KERNEL_ABI_VERSION 6
+#define VITACOMPANION_KERNEL_ABI_VERSION 7
 #define VITACOMPANION_KERNEL_MODULE_NAME "vitacompanion_kernel"
 /* This syscall lost its fifth, stack-passed argument on device. */
 #define VITACOMPANION_TOUCH_ACTIVE_FLAG 0x100
@@ -23,6 +23,18 @@ int vitaCompanionKernelRequestReboot(void);
 int vitaCompanionKernelForceReboot(void);
 int vitaCompanionKernelRecordStart(void);
 int vitaCompanionKernelRecordStop(void *recording, uint32_t capacity);
+
+/* The settings as one number, for the page in the Settings app: each has this many
+ * bits, in the order of src/settings.c. */
+#define VITACOMPANION_SETTINGS 6
+#define VITACOMPANION_SETTING_BITS 2
+#define VITACOMPANION_SETTING_MASK 3
+/* The page: what they are, or negative if not known yet. Changes them first if
+ * the value is not negative. */
+int vitaCompanionKernelSettings(int value);
+/* VitaCompanion, every second: what they are. Returns what they should be, or -1
+ * if that was not changed. */
+int vitaCompanionKernelSettingsPoll(int value);
 
 /* Longest path of the user of a module, with its NUL. */
 #define VITACOMPANION_MODULE_USER_SIZE 128

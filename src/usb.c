@@ -421,14 +421,17 @@ static void handle_request(usb_request *request)
     }
 }
 
+static int automatic = -1; /* not read yet */
+
 int usb_is_automatic(void)
 {
     char value[16];
     SceIoStat stat;
 
-    if (config_get(CONFIG_KEY, value, sizeof(value)) >= 0)
-        return !strcmp(value, "auto");
-    return sceIoGetstat(OLD_AUTO_FILE, &stat) >= 0;
+    if (automatic < 0)
+        automatic = config_get(CONFIG_KEY, value, sizeof(value)) >= 0 ?
+            !strcmp(value, "auto") : sceIoGetstat(OLD_AUTO_FILE, &stat) >= 0;
+    return automatic;
 }
 
 /*
@@ -545,7 +548,10 @@ void cmd_usb(char **arg_list, size_t arg_count, char *res_msg)
     {
         result = config_set(CONFIG_KEY, action);
         if (result >= 0)
+        {
+            automatic = !strcmp(action, "auto");
             sceIoRemove(OLD_AUTO_FILE);
+        }
     }
     else if (!strcmp(action, "video"))
     {

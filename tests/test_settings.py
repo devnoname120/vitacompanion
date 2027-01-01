@@ -14,6 +14,7 @@ class SettingsTests(unittest.TestCase):
             #include "usb.h"
             #include "wifi.h"
 
+            #include <vitacompanion_kernel.h>
             #include <stdio.h>
             #include <string.h>
 
@@ -39,11 +40,22 @@ class SettingsTests(unittest.TestCase):
                 return save_result;
             }
 
+            static int published, wanted = -1, notes;
+            int vitaCompanionKernelSettingsPoll(int value)
+            {
+                int result = wanted;
+
+                published = value;
+                wanted = -1;
+                return result;
+            }
+
             static void note(char **arguments, size_t count, char *reply)
             {
                 snprintf(last, sizeof(last), "%s %s %d", arguments[0],
                     arguments[1], (int)count);
                 strcpy(reply, "done\n");
+                ++notes;
             }
             void cmd_nosleep(char **a, size_t c, char *r) { note(a, c, r); }
             void cmd_recover(char **a, size_t c, char *r) { note(a, c, r); }
@@ -118,12 +130,83 @@ class SettingsTests(unittest.TestCase):
                 run("power_button_on_battery", "standby");
                 CHECK(!only_screen && strstr(out, "Error: could not save it"));
 
+                /* What the page in the Settings app gets and changes. */
+                save_result = 0;
+                only_screen = reconnects = false;
+                charge_only_screen = true;
+                automatic = notes = 0;
+                settings_poll();
+                CHECK(published == (2 | 1 << 4 | 1 << 6) && !notes);
+                wanted = published;
+                settings_poll();
+                CHECK(!notes && !only_screen && charge_only_screen);
+                wanted = published | 1 << 2 | 1 << 10;
+                settings_poll();
+                CHECK(!notes && only_screen && reconnects);
+                wanted = 2 | 1 << 6;
+                settings_poll();
+                CHECK(!notes && !only_screen && !charge_only_screen &&
+                    !reconnects);
+                static const char *const modes[] =
+                    {"never", "plugged", NULL, "always"};
+                for (int i = 0; i < 4; ++i)
+                {
+                    char expected[32];
+
+                    if (!modes[i])
+                        continue;
+                    settings_poll();
+                    wanted = (published & ~3) | i;
+                    settings_poll();
+                    snprintf(expected, sizeof(expected), "nosleep %s 2",
+                        modes[i]);
+                    CHECK(!strcmp(last, expected));
+                }
+                notes = 0;
+                wanted = published & ~(1 << 6);
+                settings_poll();
+                CHECK(notes == 1 && !strcmp(last, "restart_on_crash off 2"));
+                wanted = published | 1 << 8;
+                settings_poll();
+                CHECK(notes == 2 && !strcmp(last, "usb auto 2"));
+                /* There is no such value. */
+                wanted = published | 3 << 2;
+                settings_poll();
+                CHECK(notes == 2 && !only_screen);
+
                 run("volume", NULL);
                 CHECK(strstr(out, "Error: setting should be"));
                 return 0;
             }
             """,
             ("src/settings.c",),
+        )
+
+    def test_kernel_passes_settings_to_and_from_the_page(self):
+        source = (ROOT / "kernel" / "main.c").read_text()
+        start = source.index("static volatile int settings = -1;")
+        end = source.index("int vitaCompanionKernelRequestReboot(void)")
+        compile_and_run(
+            source[start:end] + r"""
+            #include <assert.h>
+            int main(void)
+            {
+                /* Not known before the first poll. */
+                assert(vitaCompanionKernelSettings(-1) == -1);
+                assert(vitaCompanionKernelSettingsPoll(5) == -1);
+                assert(vitaCompanionKernelSettings(-1) == 5);
+                /* The page sees its own change at once, VitaCompanion gets it
+                 * one time, and says what came of it in the next poll. */
+                assert(vitaCompanionKernelSettings(7) == 7);
+                assert(vitaCompanionKernelSettings(-1) == 7);
+                assert(vitaCompanionKernelSettingsPoll(5) == 7);
+                assert(vitaCompanionKernelSettings(-1) == 7);
+                assert(vitaCompanionKernelSettingsPoll(6) == -1);
+                assert(vitaCompanionKernelSettings(-1) == 6);
+                return 0;
+            }
+            """,
+            (),
         )
 
     def test_old_names(self):

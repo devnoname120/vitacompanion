@@ -10,12 +10,15 @@
 #include "wifi.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <vitacompanion_kernel.h>
 
 typedef struct {
   const char *name; /* also in the file */
   const char *(*value)(void);
   cmd_executor *executor; /* "status" describes it, anything else sets it */
+  const char *const *values; /* up to 4, in the order of settings/main.c */
 } setting;
 
 static const char *nosleep_value(void) {
@@ -91,16 +94,23 @@ static void set_usb(char **arg_list, size_t arg_count, char *res_msg) {
     cmd_usb(arg_list, arg_count, res_msg);
 }
 
-static const setting settings[] = {
-  {"nosleep", nosleep_value, cmd_nosleep},
-  {"power_button_on_battery", battery_button_value, set_button},
-  {"power_button_on_charge", charge_button_value, set_button},
-  {"restart_on_crash", crash_value, cmd_recover},
-  {"usb", usb_value, set_usb},
-  {"wifi", wifi_value, set_wifi},
+static const char *const nosleep_values[] = {"never", "plugged", "battery", "always", NULL};
+static const char *const button_values[] = {"standby", "screen_off", NULL};
+static const char *const crash_values[] = {"off", "on", NULL};
+static const char *const usb_values[] = {"manual", "auto", NULL};
+static const char *const wifi_values[] = {"system", "reconnect", NULL};
+
+/* The page in the Settings app has them by their number. */
+static const setting settings[VITACOMPANION_SETTINGS] = {
+  {"nosleep", nosleep_value, cmd_nosleep, nosleep_values},
+  {"power_button_on_battery", battery_button_value, set_button, button_values},
+  {"power_button_on_charge", charge_button_value, set_button, button_values},
+  {"restart_on_crash", crash_value, cmd_recover, crash_values},
+  {"usb", usb_value, set_usb, usb_values},
+  {"wifi", wifi_value, set_wifi, wifi_values},
 };
 
-#define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
+#define SETTING_COUNT VITACOMPANION_SETTINGS
 
 void cmd_config(char **arg_list, size_t arg_count, char *res_msg) {
   char *arguments[] = {arg_count > 1 ? arg_list[1] : NULL, arg_count > 2 ? arg_list[2] : "status"};
@@ -119,4 +129,34 @@ void cmd_config(char **arg_list, size_t arg_count, char *res_msg) {
     }
   }
   strcpy(res_msg, "Error: setting should be 'nosleep', 'power_button_on_battery', 'power_button_on_charge', 'restart_on_crash', 'usb' or 'wifi'\n");
+}
+
+void settings_poll(void) {
+  int current = 0;
+  int wanted;
+  int i, value;
+
+  for (i = 0; i < SETTING_COUNT; ++i)
+    for (value = 1; settings[i].values[value]; ++value)
+      if (!strcmp(settings[i].value(), settings[i].values[value]))
+        current |= value << i * VITACOMPANION_SETTING_BITS;
+
+  wanted = vitaCompanionKernelSettingsPoll(current);
+  for (i = 0; wanted >= 0 && i < SETTING_COUNT; ++i) {
+    int shift = i * VITACOMPANION_SETTING_BITS;
+    char *arguments[2];
+    char *response;
+
+    value = wanted >> shift & VITACOMPANION_SETTING_MASK;
+    if (value == (current >> shift & VITACOMPANION_SETTING_MASK) ||
+        (value > 1 && settings[i].values != nosleep_values))
+      continue;
+    response = malloc(CMD_RESPONSE_MAX);
+    if (!response)
+      return;
+    arguments[0] = (char *)settings[i].name;
+    arguments[1] = (char *)settings[i].values[value];
+    settings[i].executor(arguments, 2, response);
+    free(response);
+  }
 }

@@ -2,6 +2,7 @@
 
 #include "cmd.h"
 #include "log.h"
+#include "settings.h"
 #include "wifi.h"
 
 #include <ftpvita.h>
@@ -145,6 +146,7 @@ int net_thread(unsigned int args, void* argp)
             }
             wifi_poll(result >= 0 ? state : -1);
         }
+        settings_poll();
         if (run)
             sceKernelDelayThread(NETWORK_POLL_US);
     }

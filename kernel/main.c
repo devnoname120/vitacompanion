@@ -693,6 +693,28 @@ int vitaCompanionKernelPollScreen(int button_only_screen)
     return 0;
 }
 
+static volatile int settings = -1;
+static volatile int settings_wanted = -1;
+
+int vitaCompanionKernelSettings(int value)
+{
+    if (value >= 0)
+    {
+        settings = value;
+        __atomic_store_n(&settings_wanted, value, __ATOMIC_RELEASE);
+    }
+    return settings;
+}
+
+int vitaCompanionKernelSettingsPoll(int value)
+{
+    int wanted = __atomic_exchange_n(&settings_wanted, -1, __ATOMIC_ACQ_REL);
+
+    if (wanted < 0)
+        settings = value;
+    return wanted;
+}
+
 int vitaCompanionKernelRequestReboot(void)
 {
     return vitacompanion_reboot_request_power_event();

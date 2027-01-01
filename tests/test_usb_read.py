@@ -559,19 +559,27 @@ static int sceIoGetstat(const char *path, SceIoStat *stat)
     assert(!strcmp(path, "old"));
     return old_file ? 0 : -1;
 }
+static int automatic;
 """ + function(source, "usb_is_automatic") + r"""
+static int read_again(void)
+{
+    automatic = -1;
+    return usb_is_automatic();
+}
 int main(void)
 {
-    assert(!usb_is_automatic());
+    assert(!read_again());
     old_file = 1;
-    assert(usb_is_automatic());
-    saved = "manual";
+    /* Only read once. */
     assert(!usb_is_automatic());
+    assert(read_again());
+    saved = "manual";
+    assert(!read_again());
     old_file = 0;
     saved = "auto";
-    assert(usb_is_automatic());
+    assert(read_again());
     saved = "?";
-    assert(!usb_is_automatic());
+    assert(!read_again());
     return 0;
 }
 """

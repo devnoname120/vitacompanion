@@ -226,3 +226,20 @@ vita_create_self(${VITACOMPANION_MODULE_NAME}.suprx vitacompanion
   UNSAFE
   CONFIG ${VITACOMPANION_EXPORTS_FILE}
 )
+
+# The page in the Settings app. Optional, and only loaded there.
+add_executable(vitacompanion_settings settings/main.c)
+target_compile_options(vitacompanion_settings PRIVATE -Os -Wextra)
+add_dependencies(vitacompanion_settings vitacompanion_kernel_stubs)
+target_link_libraries(vitacompanion_settings
+  taihen_stub
+  SceLibKernel_stub
+  SceSysmem_stub
+  ${CMAKE_CURRENT_BINARY_DIR}/libvitacompanion_kernel_stub.a
+  gcc
+)
+set_target_properties(vitacompanion_settings PROPERTIES LINK_FLAGS "-nostdlib")
+vita_create_self(vitacompanion_settings.suprx vitacompanion_settings
+  UNSAFE
+  CONFIG ${CMAKE_SOURCE_DIR}/settings/vitacompanion_settings.yml
+)
