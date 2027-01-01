@@ -100,6 +100,17 @@ int main(int argc, char **argv)
 {
     char value[16];
 
+    if (argc == 3 && !strcmp(argv[1], "start"))
+        return config_start(!strcmp(argv[2], "auto")) < 0;
+    if (argc == 4 && !strcmp(argv[1], "remember"))
+        return state_set(argv[2], argv[3]) < 0;
+    if (argc == 3 && !strcmp(argv[1], "recall"))
+    {
+        if (state_get(argv[2], value, sizeof(value)) < 0)
+            return 1;
+        fputs(value, stdout);
+        return 0;
+    }
     if (argc == 2)
     {
         pthread_t other;
@@ -165,6 +176,51 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual("200", self.get("one"))
         self.assertEqual("200", self.get("two"))
 
+    def test_created_with_comments_and_defaults(self):
+        self.assertEqual(0, self.run_program("start", "manual").returncode)
+        text = self.file.read_text()
+        for key, value in {"nosleep": "always", "power_button": "standby",
+                           "restart_on_crash": "off", "usb": "manual",
+                           "wifi": "reconnect"}.items():
+            self.assertEqual(value, self.get(key))
+            # A comment with every value right before each setting.
+            comment = text.split(f"\n{key}=")[0].rsplit("\n", 1)[1]
+            self.assertTrue(comment.startswith("# "), key)
+            self.assertIn(value, comment)
+        self.assertEqual([self.file], list(self.folder.iterdir()))
+        self.assertLess(max(map(len, text.splitlines())), 100)
+
+        # Nothing to add: the file is left alone.
+        before = self.file.stat().st_mtime_ns, self.file.stat().st_ino
+        self.assertEqual(0, self.run_program("start", "auto").returncode)
+        self.assertEqual(
+            before, (self.file.stat().st_mtime_ns, self.file.stat().st_ino))
+        self.assertEqual("manual", self.get("usb"))
+
+    def test_missing_settings_are_added(self):
+        self.file.write_bytes(b"# mine\r\nnosleep=never\r\nother=1")
+        self.assertEqual(0, self.run_program("start", "auto").returncode)
+        content = self.file.read_bytes()
+        self.assertTrue(
+            content.startswith(b"# mine\r\nnosleep=never\r\nother=1\n\n# "))
+        self.assertEqual(1, content.count(b"nosleep="))
+        self.assertEqual("never", self.get("nosleep"))
+        self.assertEqual("auto", self.get("usb"))
+        self.assertEqual("off", self.get("restart_on_crash"))
+
+    def test_state_has_its_own_file(self):
+        state = self.folder / "vitacompanion_state.cfg"
+        self.assertEqual(
+            0, self.run_program("remember", "starts", "2").returncode)
+        self.assertEqual(
+            0, self.run_program("remember", "starts", "3").returncode)
+        self.assertEqual([state], list(self.folder.iterdir()))
+        self.assertEqual(
+            b"# Written by VitaCompanion. Do not change it.\nstarts=3\n",
+            state.read_bytes())
+        self.assertEqual("3", self.run_program("recall", "starts").stdout)
+        self.assertIsNone(self.get("starts"))
+
     def test_get(self):
         self.assertIsNone(self.get("usb"))
         self.file.write_bytes(
@@ -177,17 +233,18 @@ class ConfigTests(unittest.TestCase):
             self.assertIsNone(self.get(key), key)
 
     def test_set_keeps_the_rest(self):
-        self.assertEqual(0, self.set("nosleep", "plugged"))
-        self.assertEqual(b"nosleep=plugged\n", self.file.read_bytes())
-        self.assertEqual(0, self.set("usb", "auto"))
-        self.assertEqual(0, self.set("nosleep", "never"))
-        self.assertEqual(b"nosleep=never\nusb=auto\n", self.file.read_bytes())
+        self.assertEqual(0, self.set("other", "1"))
+        self.assertEqual(0, self.set("more", "2"))
+        self.assertEqual(0, self.set("other", "long"))
+        self.assertTrue(self.file.read_bytes().startswith(b"# Settings of"))
+        self.assertTrue(
+            self.file.read_bytes().endswith(b".\nother=long\nmore=2\n"))
 
         self.file.write_bytes(b"# mine\r\n nosleep = on \r\n\r\nother=1")
         self.assertEqual(0, self.set("nosleep", "battery"))
-        self.assertEqual(0, self.set("usb", "manual"))
+        self.assertEqual(0, self.set("x", "manual"))
         self.assertEqual(
-            b"# mine\r\nnosleep=battery\r\n\r\nother=1\nusb=manual\n",
+            b"# mine\r\nnosleep=battery\r\n\r\nother=1\nx=manual\n",
             self.file.read_bytes())
         self.assertEqual([self.file], list(self.folder.iterdir()))
 
@@ -215,8 +272,16 @@ class ConfigTests(unittest.TestCase):
         self.file.write_bytes(b"#" * 4097)
         self.assertNotEqual(0, self.set("usb", "manual"))
         self.assertEqual(4097, self.file.stat().st_size)
-        self.file.write_bytes(b"#" * 4095 + b"\n")
-        self.assertEqual(0, self.set("usb", "manual"))
+        # It would be too long to be read again.
+        self.file.write_bytes(b"#" * 4090 + b"\n")
+        self.assertNotEqual(0, self.set("usb", "manual"))
+        self.assertEqual(4091, self.file.stat().st_size)
+        self.assertNotEqual(0, self.run_program("start", "manual").returncode)
+        self.assertEqual(4091, self.file.stat().st_size)
+        self.file.write_bytes(b"nosleep=never\n")
+        self.assertNotEqual(
+            0, self.run_program("start", "auto", fail="read").returncode)
+        self.assertEqual(b"nosleep=never\n", self.file.read_bytes())
 
     def test_power_loss_while_replacing(self):
         self.file.write_bytes(b"nosleep=never\nusb=auto\n")

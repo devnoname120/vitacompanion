@@ -334,12 +334,14 @@ USER_MAIN = r"""
         ++sets;
         last_set = flags;
         state = VITACOMPANION_RECOVER_STARTED;
-        if (set_result < 0 && flags)
+        if (set_result == VITACOMPANION_RECOVER_ERROR_MODEL)
+            flags &= ~(unsigned int)VITACOMPANION_RECOVER_FREEZE;
+        else if (set_result < 0 && flags)
             return set_result;
         state |= flags;
         if (flags & VITACOMPANION_RECOVER_CRASH)
             state |= VITACOMPANION_RECOVER_SHELL;
-        return 0;
+        return set_result < 0 && last_set ? set_result : 0;
     }
     int vitaCompanionKernelSysconRead(int item, unsigned int offset,
         void *buffer, unsigned int size)
@@ -360,26 +362,34 @@ USER_MAIN = r"""
         change->before.wake_mask_suspend = 0x001C0201 | mask_bits;
         return 0;
     }
-    static char *saved_value(const char *key)
+    static int get_text(const char *text, char *value, size_t capacity)
     {
-        return !strcmp(key, "recover") ? saved_mode :
-            !strcmp(key, "recover_starts") ? saved_starts : NULL;
-    }
-    int config_get(const char *key, char *value, size_t capacity)
-    {
-        char *text = saved_value(key);
-
-        if (!text || !text[0] || strlen(text) >= capacity)
+        if (!text[0] || strlen(text) >= capacity)
             return -1;
         strcpy(value, text);
         return 0;
     }
-    int config_set(const char *key, const char *value)
+    static int set_text(char *text, const char *value)
     {
         if (save_result >= 0)
-            strcpy(saved_value(key), value);
+            strcpy(text, value);
         return save_result;
     }
+    /* The mode is a setting, and the count is not for the user. */
+    int config_get(const char *key, char *value, size_t capacity)
+    {
+        return strcmp(key, "restart_on_crash") ? -1 :
+            get_text(saved_mode, value, capacity);
+    }
+    int config_set(const char *key, const char *value)
+    { return strcmp(key, "restart_on_crash") ? -1 : set_text(saved_mode, value); }
+    int state_get(const char *key, char *value, size_t capacity)
+    {
+        return strcmp(key, "restart_on_crash_count") ? -1 :
+            get_text(saved_starts, value, capacity);
+    }
+    int state_set(const char *key, const char *value)
+    { return strcmp(key, "restart_on_crash_count") ? -1 : set_text(saved_starts, value); }
     SceUID sceKernelCreateThread(const char *name,
         int (*entry)(unsigned int, void *), int priority, unsigned int stack,
         unsigned int attributes, int cpu, const void *option)
@@ -416,7 +426,7 @@ USER_MAIN = r"""
 
     static __attribute__((unused)) void command(char *action)
     {
-        char *arguments[] = {"recover", action};
+        char *arguments[] = {"restart_on_crash", action};
 
         memset(out, 'x', sizeof(out));
         cmd_recover(arguments, 2, out);
@@ -721,6 +731,12 @@ class RecoverKernelTests(unittest.TestCase):
                 CHECK(threads == 5);
                 CHECK(vitacompanion_recover_set(3) == 0 && threads == 5);
                 CHECK(vitacompanion_recover_set(0) == 0 && threads == 0);
+
+                /* A PS TV: everything else still works. */
+                board = 0x00703030;
+                CHECK(vitacompanion_recover_set(3) ==
+                    VITACOMPANION_RECOVER_ERROR_MODEL);
+                CHECK(active == VITACOMPANION_RECOVER_CRASH && threads == 4);
                 return 0;
             }
         """)
@@ -838,13 +854,13 @@ class RecoverUserTests(unittest.TestCase):
         run_user(r"""
             int main(void)
             {
-                strcpy(saved_mode, "freeze");
+                strcpy(saved_mode, "on");
                 CHECK(boot(CRASH_REBOOT) == 0);
                 CHECK(!strcmp(saved_starts, "1"));
                 thread = NULL;
                 CHECK(recover_start() == 0 && recover_start() == 0);
                 CHECK(!strcmp(saved_starts, "1") && thread);
-                CHECK(last_set == VITACOMPANION_RECOVER_FREEZE);
+                CHECK(last_set == BOTH);
 
                 /* Unloaded before the five minutes: no reset. */
                 slept = 0;
@@ -861,18 +877,16 @@ class RecoverUserTests(unittest.TestCase):
             int main(void)
             {
                 CHECK(boot(BUTTON) == 0);
-                CHECK(!strcmp(recover_mode_name(), "off"));
+                CHECK(!recover_is_enabled());
                 command("on");
-                CHECK(!strcmp(recover_mode_name(), "on"));
+                CHECK(recover_is_enabled());
                 CHECK(!strcmp(saved_mode, "on") && last_set == BOTH);
-                CHECK(strstr(out, "Recovery: on\n"));
+                CHECK(strstr(out, "Restart after a crash: on\n"));
                 CHECK(strstr(out, "SceShell crash: the console restarts\n"));
                 CHECK(strstr(out, "see `syscon enable alarm`"));
                 mask_bits = 2;
-                command("freeze");
-                CHECK(!strcmp(saved_mode, "freeze") && last_set == 1);
+                command("on");
                 CHECK(strstr(out, "Total freeze: the console turns on again\n"));
-                CHECK(strstr(out, "SceShell crash: the console turns off\n"));
                 CHECK(!strstr(out, "syscon enable"));
                 state |= VITACOMPANION_RECOVER_ALARM_FAILED;
                 command("status");
@@ -884,21 +898,31 @@ class RecoverUserTests(unittest.TestCase):
                 CHECK(strstr(out, "SceShell crash: the console turns off\n"));
 
                 /* Refused: as it was before. */
-                set_result = VITACOMPANION_RECOVER_ERROR_MODEL;
-                command("on");
-                CHECK(strstr(out, "Error: This model is not covered"));
-                CHECK(!strcmp(saved_mode, "freeze"));
-                set_result = 0;
-                command("maybe");
-                CHECK(strstr(out, "Error: value should be"));
-
-                save_result = -1;
-                command("crash");
-                CHECK(strstr(out, "Error: Could not save it"));
-                CHECK(strstr(out, "Recovery: crash\n") && last_set == 2);
-                save_result = 0;
                 command("off");
                 CHECK(!strcmp(saved_mode, "off") && last_set == 0);
+                CHECK(strstr(out, "Restart after a crash: off\n"));
+                CHECK(strstr(out, "Total freeze: the console turns off\n"));
+                set_result = -5;
+                command("on");
+                CHECK(strstr(out, "Error: Could not change it"));
+                CHECK(!strcmp(saved_mode, "off") && !recover_is_enabled());
+                set_result = 0;
+                command("freeze");
+                CHECK(strstr(out, "Error: value should be 'off' or 'on'"));
+
+                /* A PS TV: all but the alarm. */
+                set_result = VITACOMPANION_RECOVER_ERROR_MODEL;
+                command("on");
+                CHECK(!strstr(out, "Error") && !strcmp(saved_mode, "on"));
+                CHECK(strstr(out, "Total freeze: the console turns off\n"));
+                CHECK(strstr(out, "SceShell crash: the console restarts\n"));
+                CHECK(boot(BUTTON) == 0);
+                set_result = 0;
+
+                save_result = -1;
+                command("on");
+                CHECK(strstr(out, "Error: Could not save it"));
+                CHECK(strstr(out, "Restart after a crash: on\n"));
                 return 0;
             }
         """)

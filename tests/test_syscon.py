@@ -155,7 +155,7 @@ USER_MAIN = r"""
         return strcmp(device, "ur0:") || flags ? -1 : 0;
     }
 
-    int config_get(const char *key, char *value, size_t capacity)
+    int state_get(const char *key, char *value, size_t capacity)
     {
         if (strcmp(key, "syscon_backup") || !saved[0] ||
             strlen(saved) >= capacity)
@@ -164,7 +164,7 @@ USER_MAIN = r"""
         return 0;
     }
 
-    int config_set(const char *key, const char *value)
+    int state_set(const char *key, const char *value)
     {
         if (strcmp(key, "syscon_backup"))
             return -1;

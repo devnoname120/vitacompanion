@@ -22,6 +22,10 @@ static const char *nosleep_value(void) {
   return nosleep_mode_name(nosleep_get_mode());
 }
 
+static const char *crash_value(void) {
+  return recover_is_enabled() ? "on" : "off";
+}
+
 static const char *button_value(void) {
   return nosleep_button_only_screen() ? "screen" : "standby";
 }
@@ -84,8 +88,8 @@ static void set_usb(char **arg_list, size_t arg_count, char *res_msg) {
 
 static const setting settings[] = {
   {"nosleep", nosleep_value, cmd_nosleep},
-  {"powerbutton", button_value, set_button},
-  {"recover", recover_mode_name, cmd_recover},
+  {"power_button", button_value, set_button},
+  {"restart_on_crash", crash_value, cmd_recover},
   {"usb", usb_value, set_usb},
   {"wifi", wifi_value, set_wifi},
 };
@@ -108,5 +112,5 @@ void cmd_config(char **arg_list, size_t arg_count, char *res_msg) {
       return;
     }
   }
-  strcpy(res_msg, "Error: setting should be 'nosleep', 'powerbutton', 'recover', 'usb' or 'wifi'\n");
+  strcpy(res_msg, "Error: setting should be 'nosleep', 'power_button', 'restart_on_crash', 'usb' or 'wifi'\n");
 }

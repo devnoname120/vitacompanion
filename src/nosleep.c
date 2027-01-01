@@ -3,7 +3,7 @@
  *
  * The power button only turns the screen off: what puts the console to sleep
  * is the same timer, 15 seconds later. So leave the timer alone after a press,
- * until the screen is back on, unless "powerbutton=screen" is in the config.
+ * until the screen is back on, unless "power_button=screen" is in the config.
  */
 #include "nosleep.h"
 
@@ -16,7 +16,7 @@
 #include <string.h>
 
 #define CONFIG_KEY "nosleep"
-#define BUTTON_KEY "powerbutton"
+#define BUTTON_KEY "power_button"
 #define MIN_BATTERY_PERCENT 20
 #define NOSLEEP_INTERVAL_US (1000 * 1000)
 #define STANDBY_DELAY 2 /* intervals */

@@ -152,7 +152,7 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `reboot`  | none                            | reboot the console           |
 | `record`  | `start` or `stop`                | record buttons, sticks, and touch input for replay |
 | `release` | input target                    | release one input or all synthetic input |
-| `screen`     | `on` or `off`                   | turn the screen on or off. Only the OLED or LCD goes dark: the app goes on running, for example to be shown on a PC. The power button turns it back on too |
+| `screen`     | `on` or `off`                   | turn the screen on or off. Only the OLED or LCD goes dark: the app goes on running, for example to be shown on a PC. The power button turns it back on too (`panel`, its name before, still works) |
 | `screenshot` | none                            | request a native screenshot without simulating buttons |
 | `standby`    | none                            | put the console in standby mode, as in the power menu. It cannot be reached before someone wakes it up |
 | `syscon`     | `check`, `dump`, `show`, `enable`, `disable` or `restore` | read or change the power settings of Syscon, see [Automatic power-on](#automatic-power-on) |
@@ -169,24 +169,30 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 `config` lists the settings, `config <setting>` explains the current value, and
 `config <setting> <value>` changes it:
 
-| Setting | Values | Explanation |
+| Setting | Values (the first is the default) | Explanation |
 | ------- | ------ | ----------- |
-| `nosleep` | `never`, `plugged`, `battery` or `always` | when to keep the console awake, see [No-sleep](#no-sleep) |
-| `powerbutton` | `standby` or `screen` | what the power button does, see [No-sleep](#no-sleep) |
-| `recover` | `on`, `off`, `freeze` or `crash` | turn the console back on after a crash, see [Automatic power-on](#automatic-power-on) |
-| `usb` | `auto` or `manual` | whether to use the USB cable from every boot on, see [docs/usb.md](docs/usb.md) |
+| `nosleep` | `always`, `never`, `plugged` or `battery` | when to keep the console awake, see [No-sleep](#no-sleep) |
+| `power_button` | `standby` or `screen` | what the power button does, see [No-sleep](#no-sleep) |
+| `restart_on_crash` | `off` or `on` | restart the console after a crash or a freeze, see [Automatic power-on](#automatic-power-on) |
+| `usb` | `manual` or `auto` | whether to use the USB cable from every boot on, see [docs/usb.md](docs/usb.md) |
 | `wifi` | `reconnect` or `system` | whether to connect to the Wi-Fi again when the system has given up. It only tries for a few seconds after a start or a wake-up. `reconnect`, the default, tries again every 10 seconds for as long as it takes, unless the Wi-Fi is turned off, a game uses the ad hoc mode, or the battery is below 20% without a charger. It also undoes a disconnection in the settings of the console |
 
 ```
 echo 'config nosleep plugged' | nc IP_TO_PSVITA 1338
 ```
 
-They are kept in `ur0:tai/vitacompanion.cfg`. This file can also be edited by
-hand, on Windows too, and is read at boot. Lines that start with `#` are comments:
+They are kept in `ur0:tai/vitacompanion.cfg`. VitaCompanion creates this file at
+boot, with a comment for each setting, and adds the settings that are missing. It
+can also be edited by hand, on Windows too, and is read at boot. Lines that start
+with `#` are comments:
 
 ```
+# Stay awake: never, plugged, battery (plugged in, or 20% or more), always
 nosleep=plugged
 ```
+
+`ur0:tai/vitacompanion_state.cfg` is not for you to edit: VitaCompanion keeps what
+it has to remember there.
 
 ### No-sleep
 
@@ -202,7 +208,7 @@ reachable. `config nosleep` changes when (`nosleep`, its name before, still work
 
 The power button puts the console in standby mode in every mode, about 15 seconds
 after the screen turned off. To only turn off the screen with it, and keep the
-console awake, use `config powerbutton screen`.
+console awake, use `config power_button screen`.
 
 The system still locks the console and stops the app then. `screen off` does
 neither, and `standby` always puts the console in standby mode.
@@ -216,16 +222,15 @@ listed in [docs/auto-power-on.md](docs/auto-power-on.md#results).
 
 | Command | Effect |
 | ------- | ------ |
-| `config recover on` | restart after a total freeze, stuck threads or a crash of SceShell, on battery too |
-| `config recover freeze` or `config recover crash` | only the first, or only the others |
-| `config recover off` | as if VitaCompanion were not there (the default) |
-| `config recover` | what would happen right now |
+| `config restart_on_crash on` | restart after a total freeze, stuck threads or a crash of SceShell, on battery too |
+| `config restart_on_crash off` | as if VitaCompanion were not there (the default) |
+| `config restart_on_crash` | what would happen right now |
 | `syscon check` | compare the settings of Syscon with the expected ones. Changes nothing |
 | `syscon dump` | send a copy of all its settings. Changes nothing |
 | `syscon show` | show what was changed |
 | `syscon enable charger` | turn on whenever a charger is plugged in |
-| `syscon enable chargehold` | do not wake up to charge on a computer, which could get in the way of `recover` |
-| `syscon enable alarm` | let `recover` also work after a kernel crash |
+| `syscon enable chargehold` | do not wake up to charge on a computer, which could get in the way of `restart_on_crash` |
+| `syscon enable alarm` | let `restart_on_crash` also work after a kernel crash |
 | `syscon disable ...` | undo one or more of these three |
 | `syscon restore` | put the original settings back |
 

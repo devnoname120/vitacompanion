@@ -260,7 +260,7 @@ static bool read_backup(const vitacompanion_syscon_values *current, vitacompanio
   char text[32];
   const char *cursor = text;
 
-  return config_get(BACKUP_KEY, text, sizeof(text)) >= 0 &&
+  return state_get(BACKUP_KEY, text, sizeof(text)) >= 0 &&
     parse_hex(&cursor, &backup->power_on) &&
     parse_hex(&cursor, &backup->wake_mask_off) &&
     parse_hex(&cursor, &backup->wake_mask_suspend) && !*cursor &&
@@ -274,7 +274,7 @@ static int write_backup(const vitacompanion_syscon_values *values) {
 
   snprintf(text, sizeof(text), "%04X %08X %08X", (unsigned int)values->power_on,
     (unsigned int)values->wake_mask_off, (unsigned int)values->wake_mask_suspend);
-  return config_set(BACKUP_KEY, text);
+  return state_set(BACKUP_KEY, text);
 }
 
 /* Reads the values and checks the layout: nothing is written without this. */

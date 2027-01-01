@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "cmd.h"
+#include "config.h"
 #include "heap.h"
 #include "input.h"
 #include "log.h"
@@ -36,6 +37,9 @@ int __unused module_start(SceSize argc, const void* args)
     LOG("VitaCompanion startup, heap: 0x%08X\n", result);
     if (result < 0)
         return result;
+
+    result = config_start(usb_is_automatic());
+    LOG("config_start: 0x%08X\n", result);
 
     result = input_start();
     if (result < 0)

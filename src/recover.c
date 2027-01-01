@@ -1,6 +1,6 @@
 /*
- * `config recover`: turns the console back on after a crash. The kernel module does
- * it, see kernel/recover.c and docs/auto-power-on.md.
+ * `config restart_on_crash`: turns the console back on after a crash. The kernel
+ * module does it, see kernel/recover.c and docs/auto-power-on.md.
  *
  * A plugin that crashes at every boot would restart the console until the
  * battery is empty. So starts that nobody asked for are counted, and after
@@ -24,8 +24,8 @@
 #include <vitacompanion_kernel.h>
 #include <vitacompanion_syscon.h>
 
-#define CONFIG_KEY "recover"
-#define STARTS_KEY "recover_starts"
+#define CONFIG_KEY "restart_on_crash"
+#define STARTS_KEY "restart_on_crash_count"
 #define REBOOT_EXPECTED "reboot" /* instead of the count */
 #define MAX_STARTS 3
 #define SETTLED_SECONDS (5 * 60)
@@ -36,44 +36,18 @@
 
 extern volatile int run;
 
-static const struct
-{
-    const char *name;
-    unsigned int flags;
-} modes[] = {
-    {"off", 0},
-    {"freeze", VITACOMPANION_RECOVER_FREEZE},
-    {"crash", VITACOMPANION_RECOVER_CRASH},
-    {"on", VITACOMPANION_RECOVER_FREEZE | VITACOMPANION_RECOVER_CRASH}
-};
-
-static volatile unsigned int mode; /* in modes */
+static volatile bool enabled;
 static volatile int starts;
 static SceUID settle_thid = -1;
 
-const char *recover_mode_name(void)
+bool recover_is_enabled(void)
 {
-    return modes[mode].name;
-}
-
-static bool parse_mode(const char *name, unsigned int *value)
-{
-    unsigned int i;
-
-    for (i = 0; i < sizeof(modes) / sizeof(modes[0]); ++i)
-    {
-        if (!strcmp(name, modes[i].name))
-        {
-            *value = i;
-            return true;
-        }
-    }
-    return false;
+    return enabled;
 }
 
 static int save_text(const char *text)
 {
-    int result = config_set(STARTS_KEY, text);
+    int result = state_set(STARTS_KEY, text);
 
     /* Now: the next crash may come before the system does it by itself. */
     if (result >= 0)
@@ -93,15 +67,18 @@ static int save_starts(int value)
 
 void recover_expect_reboot(void)
 {
-    if (mode)
+    if (enabled)
         save_text(REBOOT_EXPECTED);
 }
 
 static int apply(unsigned int extra)
 {
-    unsigned int flags = starts < MAX_STARTS ? modes[mode].flags : 0;
+    unsigned int flags = enabled && starts < MAX_STARTS ?
+        VITACOMPANION_RECOVER_FREEZE | VITACOMPANION_RECOVER_CRASH : 0;
+    int result = vitaCompanionKernelRecoverSet(flags | extra);
 
-    return vitaCompanionKernelRecoverSet(flags | extra);
+    /* A PS TV only gets the part that does not need the alarm. */
+    return result == VITACOMPANION_RECOVER_ERROR_MODEL ? 0 : result;
 }
 
 static int settle_thread(unsigned int args, void *argp)
@@ -128,7 +105,7 @@ static unsigned int count_start(void)
 
     /* Not a count that was written here: do not trust it. */
     starts = 0;
-    result = config_get(STARTS_KEY, saved, sizeof(saved));
+    result = state_get(STARTS_KEY, saved, sizeof(saved));
     if (result >= 0 && !strcmp(saved, REBOOT_EXPECTED))
         expected = true;
     else if (result >= 0)
@@ -153,20 +130,19 @@ static unsigned int count_start(void)
 int recover_start(void)
 {
     char saved[16];
-    unsigned int saved_mode;
     unsigned int extra;
     int result;
 
     settle_thid = -1;
-    mode = 0;
+    enabled = false;
     starts = 0;
     if (config_get(CONFIG_KEY, saved, sizeof(saved)) < 0 ||
-        !parse_mode(saved, &saved_mode) || !saved_mode)
+        strcmp(saved, "on"))
         return 0;
     if (vitaCompanionKernelGetApiVersion() != VITACOMPANION_KERNEL_ABI_VERSION)
         return -1;
 
-    mode = saved_mode;
+    enabled = true;
     extra = count_start();
     result = apply(extra);
     if (starts > 0)
@@ -200,18 +176,16 @@ static void append(char *out, const char *text)
 static void report(char *out)
 {
     unsigned int state = (unsigned int)vitaCompanionKernelRecoverState();
-    unsigned int flags = modes[mode].flags;
     vitacompanion_syscon_change change;
 
-    append(out, "Recovery: ");
-    append(out, modes[mode].name);
-    append(out, "\n");
-    if (flags && starts >= MAX_STARTS)
+    append(out, enabled ? "Restart after a crash: on\n" :
+        "Restart after a crash: off\n");
+    if (enabled && starts >= MAX_STARTS)
         append(out, "Paused after 3 starts in a row, until the console has been on for 5 minutes.\n");
 
     append(out, "Total freeze: ");
     if (!(state & VITACOMPANION_RECOVER_FREEZE))
-        append(out, "nothing happens\n");
+        append(out, "the console turns off\n");
     else if (state & VITACOMPANION_RECOVER_LOW_BATTERY)
         append(out, "the console stays off, the battery is below 20%\n");
     else if (state & VITACOMPANION_RECOVER_ALARM_FAILED)
@@ -221,7 +195,7 @@ static void report(char *out)
 
     append(out, "Stuck threads: ");
     if (!(state & VITACOMPANION_RECOVER_CRASH))
-        append(out, "nothing happens\n");
+        append(out, "the console stays stuck\n");
     else if (state & VITACOMPANION_RECOVER_TIMER_FAILED)
         append(out, "the console restarts, unless all CPUs are stuck\n");
     else
@@ -236,7 +210,7 @@ static void report(char *out)
     else
         append(out, "the console turns off\n");
 
-    if ((flags & VITACOMPANION_RECOVER_FREEZE) &&
+    if ((state & VITACOMPANION_RECOVER_FREEZE) &&
         vitaCompanionKernelSysconChange(0, 0, &change) >= 0 &&
         !(change.before.wake_mask_off & change.before.wake_mask_suspend &
             SYSCON_WAKE_MASK_ALARM))
@@ -245,8 +219,8 @@ static void report(char *out)
 
 void cmd_recover(char **arg_list, size_t arg_count, char *res_msg)
 {
-    unsigned int wanted;
-    unsigned int previous = mode;
+    const char *value = arg_list[1];
+    bool previous = enabled;
     int result;
 
     (void)arg_count;
@@ -256,34 +230,31 @@ void cmd_recover(char **arg_list, size_t arg_count, char *res_msg)
         strcpy(res_msg, "Error: The kernel module is another version. Update both and reboot.\n");
         return;
     }
-    if (!strcmp(arg_list[1], "status"))
+    if (!strcmp(value, "status"))
     {
         report(res_msg);
         return;
     }
-    if (!parse_mode(arg_list[1], &wanted))
+    if (strcmp(value, "on") && strcmp(value, "off"))
     {
-        strcpy(res_msg, "Error: value should be 'on', 'off', 'freeze' or 'crash'\n");
+        strcpy(res_msg, "Error: value should be 'off' or 'on'\n");
         return;
     }
 
-    mode = wanted;
+    enabled = !strcmp(value, "on");
     starts = 0;
     result = apply(0);
     if (result < 0)
     {
-        mode = previous;
+        enabled = previous;
         apply(0);
-        if (result == VITACOMPANION_RECOVER_ERROR_MODEL)
-            strcpy(res_msg, "Error: This model is not covered: only 'crash' can be used.\n");
-        else
-            snprintf(res_msg, CMD_RESPONSE_MAX, "Error: Could not change it (0x%08X).\n",
-                (unsigned int)result);
+        snprintf(res_msg, CMD_RESPONSE_MAX, "Error: Could not change it (0x%08X).\n",
+            (unsigned int)result);
         return;
     }
     result = save_starts(0);
     if (result >= 0)
-        result = config_set(CONFIG_KEY, modes[wanted].name);
+        result = config_set(CONFIG_KEY, value);
     if (result < 0)
         snprintf(res_msg, CMD_RESPONSE_MAX,
             "Error: Could not save it for the next boots (0x%08X).\n", (unsigned int)result);

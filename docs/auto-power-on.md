@@ -14,8 +14,8 @@ which is of firmware 3.65.
 | `syscon show` | which settings are changed, and the old values |
 | `syscon enable` or `disable`, then one or more of `charger`, `chargehold`, `alarm` | part A and the wake masks. Writes to Syscon's flash |
 | `syscon restore` | puts back the values from before the first change |
-| `config recover on`, `off`, `freeze` (part B only) or `crash` (part C only) | kept across reboots |
-| `config recover` | what would happen after a crash right now |
+| `config restart_on_crash on` or `off` | parts B and C, kept across reboots |
+| `config restart_on_crash` | what would happen after a crash right now |
 
 ## Verdict
 
@@ -221,15 +221,15 @@ The read returns the committed bank, so the read-back proves the write. All
 changes of a command are in one commit. There is none if nothing changes, or if a
 step before it failed.
 
-The old values are saved as `syscon_backup` in `ur0:tai/vitacompanion.cfg` before
-the first write, and no write happens without that. Each command also prints
+The old values are saved as `syscon_backup` in `ur0:tai/vitacompanion_state.cfg`
+before the first write, and no write happens without that. Each command also prints
 them. `syscon restore` refuses values from another model.
 
 ## PS TV
 
 It has no battery and ignores part A. It has its own bit, offset `0x12` bit 5
 (`coldStartOn`), to turn on when mains power returns. Part B was not checked for
-it, so `recover` only accepts `crash` there, and `syscon enable` refuses.
+it, so `restart_on_crash` only turns on part C there, and `syscon enable` refuses.
 
 ## Results
 
@@ -240,8 +240,8 @@ and enso_ex, without `retail-cp`. The times start at the crash, and include abou
 | # | Result |
 | --- | --- |
 | R1 to R4 | all as expected. Of R5, a wall charger reads as `0x3D0` (type 3), a hub on a computer as `0x2D0` (type 2, so a charger as well), and the battery as `0x40` |
-| S2 | with `config recover on`: rebooted by itself, factor `0x17`, back after about 20 s |
-| B3 | on battery, with `config recover on`: turned off from the power menu, stayed off |
+| S2 | with `config restart_on_crash on`: rebooted by itself, factor `0x17`, back after about 20 s |
+| B3 | on battery, with `config restart_on_crash on`: turned off from the power menu, stayed off |
 | B4 | on battery: back after 41 s, factor `0x01`, one more watchdog power-off, and SceShell left it on (so B2 as well) |
 | B5 | on battery, after `syscon enable charger alarm`: back after 44 s, factor `0x01`. It was not tried without the setting |
 | C1 | on battery: back after 85 s, factor `0x04` |
@@ -251,7 +251,7 @@ and enso_ex, without `retail-cp`. The times start at the crash, and include abou
 | T3 | asleep for 4 minutes on the hub with the `standby` command, and woken up with the power button: no restart |
 | B6 | on battery, with the power button and `nosleep=always`: off the network about 30 s later, and resumed when woken up. Not tried with an alarm of the system |
 | T5 | freeze while plugged into the hub: back after 46 s, factor `0x16`: part A was first. `chargehold` was not needed. A computer without the hub was not tried |
-| Limit | after 3 restarts in a row (with a build where `reboot` still counted), `config recover` says "Paused" and everything is off. On again by itself after 5 minutes. With the current build, `reboot` keeps the count at 0 |
+| Limit | after 3 restarts in a row (with a build where `reboot` still counted), `config restart_on_crash` says "Paused" and everything is off. On again by itself after 5 minutes. With the current build, `reboot` keeps the count at 0 |
 | Write | 3 bytes of `0x3F0` changed, one bit each, and nothing else |
 
 **Not run yet:** S1, S3, S4, B1, the alarm of B6, B7 with real freezes, B8, C4, T6, T7, and
@@ -320,7 +320,7 @@ dump before any write.
 
 ### S. Stock behaviour, before any write
 
-With `config recover off`, the default.
+With `config restart_on_crash off`, the default.
 
 | # | Do | Expect |
 | --- | --- | --- |
@@ -333,30 +333,30 @@ These cut the power without a clean shutdown: close all apps and sync first.
 
 ### B. On battery
 
-`config recover freeze` from B2 on. `syscon enable alarm` only before B5.
+`config restart_on_crash on` from B2 on. `syscon enable alarm` only before B5.
 
 | # | Do | Expect |
 | --- | --- | --- |
-| B1 | `config recover off`, `alarm`, shut down | on after 60 s, factor 1, then off again (the shell) |
-| B2 | `config recover freeze`, `alarm`, shut down | on after 60 s, and stays on |
+| B1 | `config restart_on_crash off`, `alarm`, shut down | on after 60 s, factor 1, then off again (the shell) |
+| B2 | `config restart_on_crash on`, `alarm`, shut down | on after 60 s, and stays on |
 | B3 | Shut down normally, wait 2 minutes. Same with `reboot` and `standby` | stays off, restarts once, sleeps |
 | B4 | Repeat S3 | off at 20 s, on at about 30 s |
 | B5 | `syscon enable alarm`, S2, then S3 in the next session | on again: proves the mask change |
 | B6 | Suspend 10 min, and with an alarm of the system set | sleeps, the system's alarm still works |
-| B7 | Repeat S3 within 5 minutes of each start, 4 times | 3 restarts, then stays off. `config recover` says "Paused" after the third |
+| B7 | Repeat S3 within 5 minutes of each start, 4 times | 3 restarts, then stays off. `config restart_on_crash` says "Paused" after the third |
 | B8 | Repeat S3 below 10% of battery | stays off |
 
 ### C. Supervisor and hooks, on battery
 
-`config recover crash`, then `config recover on` for C4.
+With `config restart_on_crash on`.
 
 | # | Do | Expect |
 | --- | --- | --- |
 | C1 | Repeat S4 | restarts after 60 to 80 s, factor `0x04` |
-| C2 | `shell`. Once with `config recover off` to compare | restarts instead of turning off |
+| C2 | `shell`. Once with `config restart_on_crash off` to compare | restarts instead of turning off |
 | C3 | `GPU` | message, then restarts |
 | C4 | 2 h of a heavy game, a large FTP transfer, 20 suspends, one of them overnight | no false trigger |
-| C5 | S2 again, if the console stayed stopped there | restarts after 60 to 80 s, or about 30 s with `config recover on` |
+| C5 | S2 again, if the console stayed stopped there | restarts after about 30 s if all CPUs stopped, and 60 to 80 s otherwise |
 
 ### T. On the bottom USB port
 
@@ -366,7 +366,7 @@ These cut the power without a clean shutdown: close all apps and sync first.
 | T2 | Shut down unplugged, wait 1 min, plug the charger in | off, then on |
 | T3 | Suspend on a charger, 10 min | stays suspended |
 | T4 | T2 with each charger and cable you plan to use | on. If not, check R5 |
-| T5 | `config recover freeze`, repeat S3 on a computer. Then with `syscon enable chargehold` | with it: always a normal boot |
+| T5 | `config restart_on_crash on`, repeat S3 on a computer. Then with `syscon enable chargehold` | with it: always a normal boot |
 | T6 | Run the battery flat, wait, plug the charger in | may show the low battery icon and restart a few times, then boots |
 | T7 | `syscon restore`, `syscon show`, repeat S1 | the old values, stays off |
 
@@ -421,12 +421,12 @@ How sure each part is:
   bus first. Those should end in the total freeze case.
 
 After a firmware update that changes Syscon's layout, `0x1AA` is kept but the
-wake masks go back to their defaults: `config recover` says so.
+wake masks go back to their defaults: `config restart_on_crash` says so.
 
 **Firmware 3.60.** All functions used exist there with the same NIDs, according to
 the VitaSDK database. Their behaviour was only read for 3.65: in particular the
 numbers of the power events, and the two imports that are hooked. If a hook
-cannot be installed, `recover` says so and changes nothing. There is no known
+cannot be installed, `config restart_on_crash` says so and changes nothing. There is no known
 function to cancel a kernel timer on 3.60, so the timer ends by itself.
 
 The reimplementation is itself reverse engineered and was not compared with the

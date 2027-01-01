@@ -61,7 +61,7 @@ static int step(int second);
 int config_get(const char *key, char *value, size_t capacity)
 {
     assert(capacity >= sizeof(saved));
-    if (!strcmp(key, "powerbutton"))
+    if (!strcmp(key, "power_button"))
     {
         strcpy(value, button ? button : "");
         return button ? 0 : -1;

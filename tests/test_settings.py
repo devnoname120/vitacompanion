@@ -51,7 +51,7 @@ class SettingsTests(unittest.TestCase):
             nosleep_mode nosleep_get_mode(void) { return NOSLEEP_BATTERY; }
             const char *nosleep_mode_name(nosleep_mode mode)
             { return mode == NOSLEEP_BATTERY ? "battery" : "?"; }
-            const char *recover_mode_name(void) { return "on"; }
+            bool recover_is_enabled(void) { return true; }
             int usb_is_automatic(void) { return automatic; }
             bool nosleep_button_only_screen(void) { return only_screen; }
             int nosleep_set_button(bool value)
@@ -73,8 +73,8 @@ class SettingsTests(unittest.TestCase):
             {
                 /* As in the file. */
                 run(NULL, NULL);
-                CHECK(!strcmp(out, "nosleep=battery\npowerbutton=standby\n"
-                    "recover=on\nusb=manual\nwifi=reconnect\n"));
+                CHECK(!strcmp(out, "nosleep=battery\npower_button=standby\n"
+                    "restart_on_crash=on\nusb=manual\nwifi=reconnect\n"));
                 automatic = 1;
                 run(NULL, NULL);
                 CHECK(strstr(out, "usb=auto\n"));
@@ -83,8 +83,8 @@ class SettingsTests(unittest.TestCase):
                 CHECK(!strcmp(last, "nosleep status 2"));
                 run("nosleep", "never");
                 CHECK(!strcmp(last, "nosleep never 2"));
-                run("recover", "freeze");
-                CHECK(!strcmp(last, "recover freeze 2"));
+                run("restart_on_crash", "off");
+                CHECK(!strcmp(last, "restart_on_crash off 2"));
 
                 /* The actions of `usb` are not settings. */
                 run("usb", "manual");
@@ -92,19 +92,19 @@ class SettingsTests(unittest.TestCase):
                 run("usb", "off");
                 CHECK(!last[0] && strstr(out, "Error: value should be"));
 
-                run("powerbutton", "screen");
+                run("power_button", "screen");
                 CHECK(only_screen && !strcmp(out,
                     "The power button only turns off the screen.\n"));
-                run("powerbutton", NULL);
+                run("power_button", NULL);
                 CHECK(only_screen && !strstr(out, "Error"));
-                run("powerbutton", "off");
+                run("power_button", "off");
                 CHECK(only_screen && strstr(out, "Error: value should be"));
                 run("wifi", "system");
                 CHECK(!reconnects && strstr(out, "The system alone"));
                 run("wifi", "on");
                 CHECK(!reconnects && strstr(out, "Error: value should be"));
                 save_result = -1;
-                run("powerbutton", "standby");
+                run("power_button", "standby");
                 CHECK(!only_screen && strstr(out, "Error: could not save it"));
 
                 run("volume", NULL);
@@ -119,6 +119,8 @@ class SettingsTests(unittest.TestCase):
         definitions = (ROOT / "src" / "cmd_definitions.c").read_text()
 
         self.assertIn('.name = "nosleep", .description = NULL', definitions)
+        self.assertRegex(definitions, r'\.name = "panel", \.description = NULL.*'
+                                      r'\.executor = &cmd_screen')
         self.assertNotIn('.name = "recover"', definitions)
 
 

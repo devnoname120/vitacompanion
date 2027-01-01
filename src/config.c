@@ -3,14 +3,45 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdbool.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define NEW_FILE CONFIG_FILE ".new"
 #define CONFIG_MAX 4096
 #define LINE_MAX 128
 #define ERROR_NO_FILE ((int)0x80010002)
+
+typedef struct
+{
+    const char *path;
+    const char *new_path; /* while it is being replaced */
+    const char *header;
+} config_file;
+
+static const config_file settings_file = {CONFIG_FILE, CONFIG_FILE ".new",
+    "# Settings of VitaCompanion, read when the console starts.\n"
+    "# The `config` command changes them without a restart.\n"};
+static const config_file state_file = {STATE_FILE, STATE_FILE ".new",
+    "# Written by VitaCompanion. Do not change it.\n"};
+
+static const struct
+{
+    const char *key;
+    const char *value; /* the default */
+    const char *comment;
+} settings[] = {
+    {"nosleep", "always",
+        "Stay awake: never, plugged, battery (plugged in, or 20% or more), always"},
+    {"power_button", "standby",
+        "The power button: standby, screen (only turns the screen off)"},
+    {"restart_on_crash", "off",
+        "Restart the console after a crash or a freeze: off, on"},
+    {"usb", "manual",
+        "Use the USB cable from every start on: manual, auto"},
+    {"wifi", "reconnect",
+        "When the Wi-Fi is lost: reconnect (keep trying), system (may give up)"},
+};
+
+#define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
 
 typedef struct
 {
@@ -71,14 +102,14 @@ static bool find_line(char *text, size_t size, const char *key,
 }
 
 /* The size, 0 without a file. */
-static int read_file(char *text)
+static int read_file(const config_file *file, char *text)
 {
-    SceUID fd = sceIoOpen(CONFIG_FILE, SCE_O_RDONLY, 0);
+    SceUID fd = sceIoOpen(file->path, SCE_O_RDONLY, 0);
     int size;
 
     /* The power went out while it was being replaced. */
     if (fd == ERROR_NO_FILE)
-        fd = sceIoOpen(NEW_FILE, SCE_O_RDONLY, 0);
+        fd = sceIoOpen(file->new_path, SCE_O_RDONLY, 0);
     if (fd == ERROR_NO_FILE)
         return 0;
     if (fd < 0)
@@ -88,22 +119,85 @@ static int read_file(char *text)
     return size > CONFIG_MAX ? -1 : size;
 }
 
-static int write_parts(SceUID fd, const char *const *parts,
-    const size_t *sizes, int count)
+static int replace_file(const config_file *file, const char *text, int size)
 {
-    int i;
+    SceUID fd = sceIoOpen(file->new_path,
+        SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    int closed;
+    int result;
 
-    for (i = 0; i < count; ++i)
+    if (fd < 0)
+        return fd;
+    result = sceIoWrite(fd, text, size);
+    if (result >= 0 && result != size)
+        result = -1;
+    closed = sceIoClose(fd);
+    if (result >= 0)
+        result = closed;
+    if (result < 0)
     {
-        int written = sizes[i] ? sceIoWrite(fd, parts[i], sizes[i]) : 0;
-
-        if (written != (int)sizes[i])
-            return written < 0 ? written : -1;
+        sceIoRemove(file->new_path);
+        return result;
     }
-    return 0;
+    /* A file cannot be renamed over another one. */
+    sceIoRemove(file->path);
+    return sceIoRename(file->new_path, file->path);
 }
 
-/* Commands, the USB connection and `recover` may all use the file. */
+/* Each of these returns the new size, or -1 if it does not fit. */
+static int append(char *text, int size, const char *part)
+{
+    size_t length = strlen(part);
+
+    if (size < 0 || length > (size_t)(CONFIG_MAX - size))
+        return -1;
+    memcpy(text + size, part, length);
+    return size + (int)length;
+}
+
+/* With its comment, if it is a setting. */
+static int append_line(const config_file *file, char *text, int size,
+    const char *key, const char *value)
+{
+    unsigned int i;
+
+    if (size == 0)
+        size = append(text, size, file->header);
+    else if (text[size - 1] != '\n')
+        size = append(text, size, "\n");
+    for (i = 0; file == &settings_file && i < SETTING_COUNT; ++i)
+    {
+        if (strcmp(key, settings[i].key))
+            continue;
+        size = append(text, size, "\n# ");
+        size = append(text, size, settings[i].comment);
+        size = append(text, size, "\n");
+    }
+    size = append(text, size, key);
+    size = append(text, size, "=");
+    size = append(text, size, value);
+    return append(text, size, "\n");
+}
+
+static int replace_line(char *text, int size, const config_line *line,
+    const char *key, const char *value)
+{
+    size_t key_length = strlen(key);
+    size_t value_length = strlen(value);
+    size_t length = key_length + 1 + value_length;
+    size_t old_length = line->end - line->start;
+    char *start = line->start;
+
+    if (length > CONFIG_MAX || size - old_length + length > CONFIG_MAX)
+        return -1;
+    memmove(start + length, line->end, text + size - line->end);
+    memcpy(start, key, key_length);
+    start[key_length] = '=';
+    memcpy(start + key_length + 1, value, value_length);
+    return (int)(size - old_length + length);
+}
+
+/* Commands, the USB connection and the crash count may all use the files. */
 static int busy;
 
 static void lock(void)
@@ -117,7 +211,8 @@ static void unlock(void)
     __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
 }
 
-static int get_value(const char *key, char *value, size_t capacity)
+static int get_value(const config_file *file, const char *key, char *value,
+    size_t capacity)
 {
     char *text = malloc(CONFIG_MAX + 1);
     config_line line;
@@ -126,7 +221,9 @@ static int get_value(const char *key, char *value, size_t capacity)
 
     if (!text)
         return -1;
-    size = read_file(text);
+    lock();
+    size = read_file(file, text);
+    unlock();
     if (size > 0 && find_line(text, size, key, &line) &&
         (size_t)(line.value_end - line.value) < capacity)
     {
@@ -140,88 +237,78 @@ static int get_value(const char *key, char *value, size_t capacity)
     return result;
 }
 
-static int set_value(const char *key, const char *value)
+static int set_value(const config_file *file, const char *key,
+    const char *value)
 {
-    char changed[LINE_MAX];
     char *text = malloc(CONFIG_MAX + 1);
     config_line line;
-    const char *parts[4];
-    size_t sizes[4];
-    SceUID fd;
-    int length = snprintf(changed, sizeof(changed), "%s=%s", key, value);
-    int result = -1;
-    int closed;
     int size;
 
-    if (!text || length < 0 || length >= (int)sizeof(changed))
-        goto end;
+    if (!text || strlen(key) + strlen(value) + 1 >= LINE_MAX)
+    {
+        free(text);
+        return -1;
+    }
+    lock();
     /* Do not replace a file that could not be read. */
-    size = read_file(text);
-    if (size < 0)
-    {
-        result = size;
-        goto end;
-    }
-
-    parts[0] = text;
-    parts[2] = changed;
-    sizes[2] = length;
-    if (find_line(text, size, key, &line))
-    {
-        sizes[0] = line.start - text;
-        sizes[1] = 0;
-        parts[3] = line.end;
-        sizes[3] = text + size - line.end;
-    }
-    else
-    {
-        sizes[0] = size;
-        parts[1] = "\n";
-        sizes[1] = size > 0 && text[size - 1] != '\n';
-        parts[3] = "\n";
-        sizes[3] = 1;
-    }
-
-    fd = sceIoOpen(NEW_FILE, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd < 0)
-    {
-        result = fd;
-        goto end;
-    }
-    result = write_parts(fd, parts, sizes, 4);
-    closed = sceIoClose(fd);
-    if (result >= 0)
-        result = closed;
-    if (result < 0)
-    {
-        sceIoRemove(NEW_FILE);
-        goto end;
-    }
-    /* A file cannot be renamed over another one. */
-    sceIoRemove(CONFIG_FILE);
-    result = sceIoRename(NEW_FILE, CONFIG_FILE);
-
-end:
+    size = read_file(file, text);
+    if (size >= 0)
+        size = find_line(text, size, key, &line) ?
+            replace_line(text, size, &line, key, value) :
+            append_line(file, text, size, key, value);
+    if (size >= 0)
+        size = replace_file(file, text, size);
+    unlock();
     free(text);
-    return result;
+    return size;
+}
+
+int config_start(bool usb_automatic)
+{
+    char *text = malloc(CONFIG_MAX + 1);
+    config_line line;
+    bool changed = false;
+    unsigned int i;
+    int size;
+
+    if (!text)
+        return -1;
+    lock();
+    size = read_file(&settings_file, text);
+    for (i = 0; i < SETTING_COUNT && size >= 0; ++i)
+    {
+        const char *value = settings[i].value;
+
+        if (find_line(text, size, settings[i].key, &line))
+            continue;
+        if (usb_automatic && !strcmp(settings[i].key, "usb"))
+            value = "auto";
+        size = append_line(&settings_file, text, size, settings[i].key, value);
+        changed = true;
+    }
+    if (changed && size >= 0)
+        size = replace_file(&settings_file, text, size);
+    unlock();
+    free(text);
+    return size < 0 ? size : 0;
 }
 
 int config_get(const char *key, char *value, size_t capacity)
 {
-    int result;
-
-    lock();
-    result = get_value(key, value, capacity);
-    unlock();
-    return result;
+    return get_value(&settings_file, key, value, capacity);
 }
 
 int config_set(const char *key, const char *value)
 {
-    int result;
+    return set_value(&settings_file, key, value);
+}
 
-    lock();
-    result = set_value(key, value);
-    unlock();
-    return result;
+int state_get(const char *key, char *value, size_t capacity)
+{
+    return get_value(&state_file, key, value, capacity);
+}
+
+int state_set(const char *key, const char *value)
+{
+    return set_value(&state_file, key, value);
 }

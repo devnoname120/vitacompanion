@@ -499,7 +499,12 @@ static int usb_thread(unsigned int args, void *argp)
 
 int usb_start(void)
 {
+    char value[16];
     int result;
+
+    /* Not needed anymore: config_start has added it to the settings. */
+    if (config_get(CONFIG_KEY, value, sizeof(value)) >= 0)
+        sceIoRemove(OLD_AUTO_FILE);
 
     usb_thid = sceKernelCreateThread("vitacompanion_usb_thread", usb_thread,
         0x40, 0x10000, 0, 0, NULL);
