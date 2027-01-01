@@ -175,6 +175,7 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `powerbutton` | `standby` or `screen` | what the power button does, see [No-sleep](#no-sleep) |
 | `recover` | `on`, `off`, `freeze` or `crash` | turn the console back on after a crash, see [Automatic power-on](#automatic-power-on) |
 | `usb` | `auto` or `manual` | whether to use the USB cable from every boot on, see [docs/usb.md](docs/usb.md) |
+| `wifi` | `reconnect` or `system` | whether to connect to the Wi-Fi again when the system has given up. It only tries for a few seconds after a start or a wake-up. `reconnect`, the default, tries again every 10 seconds for as long as it takes, unless the Wi-Fi is turned off, a game uses the ad hoc mode, or the battery is below 20% without a charger. It also undoes a disconnection in the settings of the console |
 
 ```
 echo 'config nosleep plugged' | nc IP_TO_PSVITA 1338

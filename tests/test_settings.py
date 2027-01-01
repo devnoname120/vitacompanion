@@ -12,6 +12,7 @@ class SettingsTests(unittest.TestCase):
             #include "nosleep.h"
             #include "recover.h"
             #include "usb.h"
+            #include "wifi.h"
 
             #include <stdio.h>
             #include <string.h>
@@ -29,6 +30,14 @@ class SettingsTests(unittest.TestCase):
             static char last[64];
             static bool only_screen;
             static int automatic, save_result;
+            static bool reconnects = true;
+
+            bool wifi_reconnects(void) { return reconnects; }
+            int wifi_set_reconnect(bool value)
+            {
+                reconnects = value;
+                return save_result;
+            }
 
             static void note(char **arguments, size_t count, char *reply)
             {
@@ -65,7 +74,7 @@ class SettingsTests(unittest.TestCase):
                 /* As in the file. */
                 run(NULL, NULL);
                 CHECK(!strcmp(out, "nosleep=battery\npowerbutton=standby\n"
-                    "recover=on\nusb=manual\n"));
+                    "recover=on\nusb=manual\nwifi=reconnect\n"));
                 automatic = 1;
                 run(NULL, NULL);
                 CHECK(strstr(out, "usb=auto\n"));
@@ -90,6 +99,10 @@ class SettingsTests(unittest.TestCase):
                 CHECK(only_screen && !strstr(out, "Error"));
                 run("powerbutton", "off");
                 CHECK(only_screen && strstr(out, "Error: value should be"));
+                run("wifi", "system");
+                CHECK(!reconnects && strstr(out, "The system alone"));
+                run("wifi", "on");
+                CHECK(!reconnects && strstr(out, "Error: value should be"));
                 save_result = -1;
                 run("powerbutton", "standby");
                 CHECK(!only_screen && strstr(out, "Error: could not save it"));

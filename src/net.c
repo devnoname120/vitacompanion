@@ -2,6 +2,7 @@
 
 #include "cmd.h"
 #include "log.h"
+#include "wifi.h"
 
 #include <ftpvita.h>
 #include <stdbool.h>
@@ -25,6 +26,7 @@ int net_start(void)
 {
     int result;
 
+    wifi_start();
     net_thid = sceKernelCreateThread("vitacompanion_net_thread", net_thread, 0x40, 0x4000, 0, 0, NULL);
     if (net_thid < 0)
         return net_thid;
@@ -141,6 +143,7 @@ int net_thread(unsigned int args, void* argp)
             {
                 net_end();
             }
+            wifi_poll(result >= 0 ? state : -1);
         }
         if (run)
             sceKernelDelayThread(NETWORK_POLL_US);

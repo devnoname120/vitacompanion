@@ -7,6 +7,7 @@
 #include "nosleep.h"
 #include "recover.h"
 #include "usb.h"
+#include "wifi.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -48,6 +49,29 @@ static void set_button(char **arg_list, size_t arg_count, char *res_msg) {
     "The power button puts the console in standby mode.\n", error);
 }
 
+static const char *wifi_value(void) {
+  return wifi_reconnects() ? "reconnect" : "system";
+}
+
+static void set_wifi(char **arg_list, size_t arg_count, char *res_msg) {
+  const char *value = arg_list[1];
+  char error[48] = "";
+  int result = 0;
+
+  (void)arg_count;
+  if (!strcmp(value, "reconnect") || !strcmp(value, "system")) {
+    result = wifi_set_reconnect(!strcmp(value, "reconnect"));
+  } else if (strcmp(value, "status")) {
+    strcpy(res_msg, "Error: value should be 'reconnect' or 'system'\n");
+    return;
+  }
+  if (result < 0)
+    snprintf(error, sizeof(error), "Error: could not save it (0x%08X).\n", (unsigned int)result);
+  snprintf(res_msg, CMD_RESPONSE_MAX, "%s%s", wifi_reconnects() ?
+    "Connects to the Wi-Fi again after the system has given up.\n" :
+    "The system alone connects to the Wi-Fi.\n", error);
+}
+
 /* `usb` also has actions, which are not settings. */
 static void set_usb(char **arg_list, size_t arg_count, char *res_msg) {
   const char *value = arg_list[1];
@@ -63,6 +87,7 @@ static const setting settings[] = {
   {"powerbutton", button_value, set_button},
   {"recover", recover_mode_name, cmd_recover},
   {"usb", usb_value, set_usb},
+  {"wifi", wifi_value, set_wifi},
 };
 
 #define SETTING_COUNT (sizeof(settings) / sizeof(settings[0]))
@@ -83,5 +108,5 @@ void cmd_config(char **arg_list, size_t arg_count, char *res_msg) {
       return;
     }
   }
-  strcpy(res_msg, "Error: setting should be 'nosleep', 'powerbutton', 'recover' or 'usb'\n");
+  strcpy(res_msg, "Error: setting should be 'nosleep', 'powerbutton', 'recover', 'usb' or 'wifi'\n");
 }

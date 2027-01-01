@@ -46,12 +46,15 @@ foreach(test fault freeze stuck alarm)
     CONFIG ${CMAKE_CURRENT_BINARY_DIR}/vctest_${test}.yml)
 endforeach()
 
-# Loaded into SceShell, which it crashes.
-add_executable(vctest_shell shell.c)
-target_link_libraries(vctest_shell SceLibKernel_stub SceKernelThreadMgr_stub gcc)
-set_target_properties(vctest_shell PROPERTIES LINK_FLAGS "-nostdlib")
-file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vctest_shell.yml"
-"vctest_shell:
+# Loaded into SceShell: one crashes it, the other disturbs the Wi-Fi.
+foreach(test shell wifi)
+  add_executable(vctest_${test} ${test}.c)
+  target_link_libraries(vctest_${test}
+    taihen_stub SceLibKernel_stub SceKernelThreadMgr_stub SceIofilemgr_stub
+    SceNet_stub gcc)
+  set_target_properties(vctest_${test} PROPERTIES LINK_FLAGS "-nostdlib")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vctest_${test}.yml"
+"vctest_${test}:
   attributes: 0
   version:
     major: 1
@@ -60,5 +63,6 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vctest_shell.yml"
     start: module_start
     stop: module_stop
 ")
-vita_create_self(vctest_shell.suprx vctest_shell
-  CONFIG ${CMAKE_CURRENT_BINARY_DIR}/vctest_shell.yml)
+  vita_create_self(vctest_${test}.suprx vctest_${test}
+    CONFIG ${CMAKE_CURRENT_BINARY_DIR}/vctest_${test}.yml)
+endforeach()

@@ -170,6 +170,8 @@ add_executable(vitacompanion
         src/usb.c
         src/usb.h
         src/version.c
+        src/wifi.c
+        src/wifi.h
         src/version.h
         src/cmd_definitions.c
         src/cmd_definitions.h)

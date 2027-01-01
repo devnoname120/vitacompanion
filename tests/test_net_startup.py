@@ -44,6 +44,15 @@ class ShellNetworkStartupTests(unittest.TestCase):
                 static unsigned command_stops, ftp_stops, devices;
                 static int command_online, ftp_online;
 
+                static unsigned polls;
+                void wifi_start(void) { assert(0); }
+                void wifi_poll(int state)
+                {
+                    assert(state == (step < 3 || step == 9 ? -1 :
+                        step == 6 ? 0 : 3));
+                    ++polls;
+                }
+
                 static int get_state(int *state)
                 {
                     assert(step > 0);
@@ -148,7 +157,7 @@ class ShellNetworkStartupTests(unittest.TestCase):
                     assert(resolve_calls == 2 && step == 10);
                     assert(command_starts == 3 && ftp_starts == 3);
                     assert(command_stops == 2 && ftp_stops == 2);
-                    assert(devices == 12);
+                    assert(devices == 12 && polls == 9);
                     return 0;
                 }
             """)
