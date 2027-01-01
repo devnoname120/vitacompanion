@@ -1,0 +1,182 @@
+"""Runs src/config.c against files in a folder."""
+import os
+import pathlib
+import subprocess
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+FCNTL = """#pragma once
+typedef int SceUID;
+#define SCE_O_RDONLY 1
+#define SCE_O_WRONLY 2
+#define SCE_O_CREAT 4
+#define SCE_O_TRUNC 8
+SceUID sceIoOpen(const char *path, int flags, int mode);
+int sceIoRead(SceUID fd, void *data, unsigned int size);
+int sceIoWrite(SceUID fd, const void *data, unsigned int size);
+int sceIoClose(SceUID fd);
+int sceIoRemove(const char *path);
+int sceIoRename(const char *from, const char *to);
+"""
+
+# The program runs "get key" or "set key value", like the Vita would.
+HARNESS = r"""
+#include "config.h"
+#include <assert.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <psp2/io/fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static int result_of(int result)
+{
+    return result < 0 ? (int)(0x80010000 | errno) : result;
+}
+static const char *host(const char *path)
+{
+    static const char prefix[] = "ur0:tai/";
+
+    assert(!strncmp(path, prefix, strlen(prefix)));
+    return path + strlen(prefix);
+}
+static int fails(const char *what)
+{
+    const char *failure = getenv("FAIL");
+
+    return failure && !strcmp(failure, what);
+}
+SceUID sceIoOpen(const char *path, int flags, int mode)
+{
+    if (flags == SCE_O_RDONLY)
+        return fails("read") ? (int)0x80010005 :
+            result_of(open(host(path), O_RDONLY));
+    assert(flags == (SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC));
+    return result_of(open(host(path), O_WRONLY | O_CREAT | O_TRUNC, mode));
+}
+int sceIoRead(SceUID fd, void *data, unsigned int size)
+{
+    return result_of(read(fd, data, size));
+}
+int sceIoWrite(SceUID fd, const void *data, unsigned int size)
+{
+    return fails("write") ? (int)0x8001001C : result_of(write(fd, data, size));
+}
+int sceIoClose(SceUID fd) { return result_of(close(fd)); }
+int sceIoRemove(const char *path) { return result_of(unlink(host(path))); }
+int sceIoRename(const char *from, const char *to)
+{
+    if (fails("power"))
+        exit(9);
+    if (access(host(to), F_OK) == 0)
+        return (int)0x80010011; /* unlike on a PC */
+    return result_of(rename(host(from), host(to)));
+}
+
+int main(int argc, char **argv)
+{
+    char value[16];
+
+    if (argc == 4)
+        return config_set(argv[2], argv[3]) < 0;
+    if (config_get(argv[2], value, sizeof(value)) < 0)
+        return 1;
+    fputs(value, stdout);
+    return 0;
+}
+"""
+
+
+class ConfigTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.build.cleanup)
+        tmp = pathlib.Path(cls.build.name)
+        (tmp / "psp2" / "io").mkdir(parents=True)
+        (tmp / "psp2" / "io" / "fcntl.h").write_text(FCNTL, encoding="utf-8")
+        (tmp / "test.c").write_text(HARNESS, encoding="utf-8")
+        cls.program = tmp / "config"
+        subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall",
+                        "-Wextra", "-g", "-fsanitize=address", "-I", str(tmp),
+                        "-I", str(ROOT / "src"), str(tmp / "test.c"),
+                        str(ROOT / "src" / "config.c"), "-o",
+                        str(cls.program)], check=True)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.folder = pathlib.Path(directory.name)
+        self.file = self.folder / "vitacompanion.cfg"
+        self.new = self.folder / "vitacompanion.cfg.new"
+
+    def run_program(self, *arguments, fail=""):
+        result = subprocess.run(
+            [str(self.program), *arguments], cwd=self.folder,
+            env={**os.environ, "FAIL": fail}, capture_output=True, text=True,
+            timeout=30)
+        self.assertEqual("", result.stderr)
+        return result
+
+    def get(self, key, **options):
+        result = self.run_program("get", key, **options)
+        return result.stdout if result.returncode == 0 else None
+
+    def set(self, key, value, **options):
+        return self.run_program("set", key, value, **options).returncode
+
+    def test_get(self):
+        self.assertIsNone(self.get("usb"))
+        self.file.write_bytes(
+            b"# usb=comment\r\n\r\nusbx=1\nno value\n  usb = auto \r\n"
+            b"usb=second\nempty=\nlong=0123456789abcdef\nlast=x=y")
+        self.assertEqual("auto", self.get("usb"))
+        self.assertEqual("", self.get("empty"))
+        self.assertEqual("x=y", self.get("last"))
+        for key in ("us", "no value", "long", "# usb", ""):
+            self.assertIsNone(self.get(key), key)
+
+    def test_set_keeps_the_rest(self):
+        self.assertEqual(0, self.set("nosleep", "plugged"))
+        self.assertEqual(b"nosleep=plugged\n", self.file.read_bytes())
+        self.assertEqual(0, self.set("usb", "auto"))
+        self.assertEqual(0, self.set("nosleep", "never"))
+        self.assertEqual(b"nosleep=never\nusb=auto\n", self.file.read_bytes())
+
+        self.file.write_bytes(b"# mine\r\n nosleep = on \r\n\r\nother=1")
+        self.assertEqual(0, self.set("nosleep", "battery"))
+        self.assertEqual(0, self.set("usb", "manual"))
+        self.assertEqual(
+            b"# mine\r\nnosleep=battery\r\n\r\nother=1\nusb=manual\n",
+            self.file.read_bytes())
+        self.assertEqual([self.file], list(self.folder.iterdir()))
+
+    def test_failures_keep_the_file(self):
+        self.file.write_bytes(b"usb=auto\n")
+        for failure in ("read", "write"):
+            self.assertNotEqual(0, self.set("usb", "manual", fail=failure))
+            self.assertEqual([self.file], list(self.folder.iterdir()))
+            self.assertEqual(b"usb=auto\n", self.file.read_bytes())
+        self.assertNotEqual(0, self.set("usb", "x" * 200))
+        self.file.write_bytes(b"#" * 4097)
+        self.assertNotEqual(0, self.set("usb", "manual"))
+        self.assertEqual(4097, self.file.stat().st_size)
+        self.file.write_bytes(b"#" * 4095 + b"\n")
+        self.assertEqual(0, self.set("usb", "manual"))
+
+    def test_power_loss_while_replacing(self):
+        self.file.write_bytes(b"nosleep=never\nusb=auto\n")
+        self.assertEqual(9, self.set("usb", "manual", fail="power"))
+        self.assertEqual([self.new], list(self.folder.iterdir()))
+        self.assertEqual("manual", self.get("usb"))
+        self.assertEqual(0, self.set("usb", "auto"))
+        self.assertEqual([self.file], list(self.folder.iterdir()))
+        self.assertEqual(b"nosleep=never\nusb=auto\n", self.file.read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()

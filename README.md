@@ -144,7 +144,7 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `help`    | none                            | display the help screen      |
 | `kmod`    | `load`, `unload` or `reload`    | load or unload a kernel plugin without rebooting, see [Plugins](#plugins) |
 | `launch`  | `<TITLEID>`                     | launch an application by id e.g. `launch VHBB00001` to launch the [Vita Homebrew Browser](https://github.com/devnoname120/vhbb) |
-| `nosleep` | `on`, `off` or `status`         | enable or disable automatic suspend prevention. This is enabled by default at boot |
+| `nosleep` | `never`, `plugged`, `battery`, `always` or `status` | when to keep the console awake, see [No-sleep](#no-sleep) |
 | `panel`   | `on` or `off`                   | turn only the panel (OLED or LCD) on or off. The app goes on running, for a game shown on another screen; `screen off` is the power button instead: it locks the console and stops the app. The power button turns the panel back on too |
 | `press`   | input target and values         | press a button, position a stick, or start/update a touch |
 | `promote` | `<directory>`                   | promote an extracted Vita application directory |
@@ -162,6 +162,30 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `wait`    | duration ending in `ms` or `s`  | wait before executing the next chained command |
 
 `wait` accepts integer durations such as `wait 1000ms` and `wait 3s`.
+
+### No-sleep
+
+By default the console does not go to sleep by itself, so that it stays
+reachable. `nosleep` changes when:
+
+| Mode | The console stays awake |
+| ---- | ----------------------- |
+| `never` or `off` | as if VitaCompanion were not there |
+| `plugged` | while it is plugged in |
+| `battery` | while it is plugged in, or its battery has 20% or more |
+| `always` or `on` | always (the default) |
+
+The mode is kept across reboots, in `ur0:tai/vitacompanion.cfg`. This file can
+also be edited by hand, and is read at boot. Lines that start with `#` are
+comments:
+
+```
+nosleep=plugged
+```
+
+The power button puts the console to sleep in every mode, about 15 seconds after
+the screen turned off. To turn off the screen and stay reachable, use
+`screen off`.
 
 ### Plugins
 

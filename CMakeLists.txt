@@ -125,6 +125,8 @@ add_executable(vitacompanion
         src/cmd.c
         src/cmd.h
         src/cmd_dispatch.c
+        src/config.c
+        src/config.h
         src/net.c
         src/net.h
         src/nosleep.c

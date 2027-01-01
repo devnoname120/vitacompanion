@@ -135,19 +135,29 @@ void cmd_quit(char **arg_list, size_t arg_count, char *res_msg) {
 }
 
 void cmd_nosleep(char **arg_list, size_t arg_count, char *res_msg) {
-  char *state = arg_list[1];
+  static const char *const messages[] = {
+    [NOSLEEP_NEVER] = "No-sleep disabled.\n",
+    [NOSLEEP_PLUGGED] = "No-sleep enabled while plugged in.\n",
+    [NOSLEEP_BATTERY] = "No-sleep enabled while plugged in or at 20% battery or more.\n",
+    [NOSLEEP_ALWAYS] = "No-sleep enabled.\n"
+  };
+  nosleep_mode mode;
+  int result = 0;
 
-  if (!strcmp(state, "on")) {
-    nosleep_set_enabled(true);
-    strcpy(res_msg, "No-sleep enabled.\n");
-  } else if (!strcmp(state, "off")) {
-    nosleep_set_enabled(false);
-    strcpy(res_msg, "No-sleep disabled.\n");
-  } else if (!strcmp(state, "status")) {
-    strcpy(res_msg, nosleep_is_enabled() ? "No-sleep enabled.\n" : "No-sleep disabled.\n");
-  } else {
-    strcpy(res_msg, "Error: param should be 'on', 'off' or 'status'\n");
+  (void)arg_count;
+  if (nosleep_parse_mode(arg_list[1], &mode)) {
+    result = nosleep_set_mode(mode);
+  } else if (strcmp(arg_list[1], "status")) {
+    strcpy(res_msg, "Error: param should be 'never', 'plugged', 'battery', 'always' or 'status'\n");
+    return;
   }
+
+  if (result < 0)
+    snprintf(res_msg, CMD_RESPONSE_MAX,
+      "%sError: could not save it (0x%08X).\n",
+      messages[nosleep_get_mode()], (uint32_t)result);
+  else
+    strcpy(res_msg, messages[nosleep_get_mode()]);
 }
 
 void cmd_launch(char **arg_list, size_t arg_count, char *res_msg) {

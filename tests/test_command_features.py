@@ -51,6 +51,7 @@ class CommandFeatureTests(unittest.TestCase):
     def test_help_formats_columns_without_string_width_support(self):
         compile_and_run(
             r"""
+            #include "nosleep.h"
             #include "cmd_definitions.h"
 
             #include <stdarg.h>
@@ -156,8 +157,14 @@ class CommandFeatureTests(unittest.TestCase):
                 (void)delay;
                 return 0;
             }
-            void nosleep_set_enabled(bool enabled) { (void)enabled; }
-            bool nosleep_is_enabled(void) { return false; }
+            int nosleep_set_mode(nosleep_mode mode) { (void)mode; return 0; }
+            nosleep_mode nosleep_get_mode(void) { return NOSLEEP_NEVER; }
+            bool nosleep_parse_mode(const char *name, nosleep_mode *mode)
+            {
+                (void)name;
+                (void)mode;
+                return false;
+            }
             bool input_is_ready(void) { return false; }
             int input_apply(const vitacompanion_input_action *action)
             {

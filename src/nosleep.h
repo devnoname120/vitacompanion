@@ -2,7 +2,18 @@
 
 #include <stdbool.h>
 
+typedef enum
+{
+    NOSLEEP_NEVER,
+    NOSLEEP_PLUGGED, /* while the console is plugged in */
+    NOSLEEP_BATTERY, /* or the battery has 20% or more */
+    NOSLEEP_ALWAYS
+} nosleep_mode;
+
 int nosleep_start(void);
 void nosleep_end(void);
-void nosleep_set_enabled(bool enabled);
-bool nosleep_is_enabled(void);
+/* Also saves it for the next boots: negative if that failed. */
+int nosleep_set_mode(nosleep_mode mode);
+nosleep_mode nosleep_get_mode(void);
+bool nosleep_parse_mode(const char *name, nosleep_mode *mode);
+const char *nosleep_mode_name(nosleep_mode mode);
