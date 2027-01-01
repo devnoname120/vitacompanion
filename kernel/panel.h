@@ -5,3 +5,6 @@
 int vitacompanion_panel_update(void);
 /* Asks for it (any context). */
 void vitacompanion_panel_request(int on);
+int vitacompanion_panel_is_off(void);
+/* To be called every second while it is off. */
+void vitacompanion_panel_keep_off(void);

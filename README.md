@@ -145,16 +145,15 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | `kmod`    | `load`, `unload` or `reload`    | load or unload a kernel plugin without rebooting, see [Plugins](#plugins) |
 | `launch`  | `<TITLEID>`                     | launch an application by id e.g. `launch VHBB00001` to launch the [Vita Homebrew Browser](https://github.com/devnoname120/vhbb) |
 | `nosleep` | `never`, `plugged`, `battery`, `always` or `status` | when to keep the console awake, see [No-sleep](#no-sleep) |
-| `panel`   | `on` or `off`                   | turn only the panel (OLED or LCD) on or off. The app goes on running, for a game shown on another screen; `screen off` is the power button instead: it locks the console and stops the app. The power button turns the panel back on too |
 | `press`   | input target and values         | press a button, position a stick, or start/update a touch |
 | `promote` | `<directory>`                   | promote an extracted Vita application directory |
 | `quit`    | `<TITLEID>` or `all`            | quit an application by id, or all running applications |
 | `reboot`  | none                            | reboot the console           |
 | `record`  | `start` or `stop`                | record buttons, sticks, and touch input for replay |
 | `release` | input target                    | release one input or all synthetic input |
-| `panel`      | `on` or `off`                   | turn only the panel on or off: the app goes on |
-| `screen`     | `on` or `off`                   | turn screen on or off        |
+| `screen`     | `on` or `off`                   | turn the screen on or off. Only the OLED or LCD goes dark: the app goes on running, for example to be shown on a PC. The power button turns it back on too |
 | `screenshot` | none                            | request a native screenshot without simulating buttons |
+| `standby`    | none                            | put the console in standby mode, as in the power menu. It cannot be reached before someone wakes it up |
 | `umod`       | `load`, `unload` or `reload`    | load or unload a user plugin without rebooting, see [Plugins](#plugins) |
 | `uninstall`  | `<TITLEID>`                     | uninstall an application by id |
 | `usb`        | `on`, `off`, `auto`, `manual`, `video` or `status` | use the USB cable instead of Wi-Fi, see [docs/usb.md](docs/usb.md) |
@@ -183,9 +182,16 @@ with `#` are comments:
 nosleep=plugged
 ```
 
-The power button puts the console to sleep in every mode, about 15 seconds after
-the screen turned off. To turn off the screen and stay reachable, use
-`screen off`.
+The power button puts the console in standby mode in every mode, about 15 seconds
+after the screen turned off. To only turn off the screen with it, and keep the
+console awake, add this line to `ur0:tai/vitacompanion.cfg` and reboot:
+
+```
+powerbutton=screen
+```
+
+The system still locks the console and stops the app then. `screen off` does
+neither, and `standby` always puts the console in standby mode.
 
 ### Plugins
 

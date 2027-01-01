@@ -16,12 +16,14 @@ HARNESS = r"""
 #include <vitacompanion_input.h>
 
 #define CTRL_REFRESH_US 8000
+#define PANEL_CHECK_US 1000000
 #define CTRL_EMULATION_SAMPLES 32
 #define USER_BUTTON_MASK 0xFFFF
 #define SCE_EVENT_WAITOR 1
 #define SCE_EVENT_WAITCLEAR 2
 
 typedef int SceUID;
+typedef unsigned int SceUInt;
 typedef struct { int active; uint8_t x, y; } analog_state;
 
 static SceUID ctrl_wake_flag = 5;
@@ -32,7 +34,8 @@ static analog_state analog_states[2];
 volatile int usb_input_lost;
 
 static int woken, step_number, polls, usb_active, usb_connected, losses;
-static int panel_work;
+static int panel_work, panel_off, panel_checks;
+static uint64_t clock_us;
 static uint32_t emulated;
 static void next(int slept);
 
@@ -55,6 +58,9 @@ static int vitacompanion_panel_update(void)
 {
     return panel_work > 0 && --panel_work > 0;
 }
+static int vitacompanion_panel_is_off(void) { return panel_off; }
+static void vitacompanion_panel_keep_off(void) { panel_checks++; }
+static uint64_t ksceKernelGetSystemTimeWide(void) { return clock_us; }
 static int ksceCtrlSetButtonEmulation(int port, int slot, uint32_t user,
     uint32_t kernel, int samples)
 {
@@ -78,8 +84,17 @@ static int ksceKernelSetEventFlag(SceUID flag, unsigned int bits)
 static int ksceKernelWaitEventFlag(SceUID flag, unsigned int bits, int mode,
     unsigned int *out, unsigned int *timeout)
 {
-    assert(flag == ctrl_wake_flag && bits == 1 && !out && !timeout);
+    assert(flag == ctrl_wake_flag && bits == 1 && !out);
     assert(mode == (SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR));
+    assert(!timeout == !panel_off);
+    if (timeout && !woken)
+    {
+        assert(*timeout == PANEL_CHECK_US);
+        clock_us += *timeout;
+        next(1);
+        woken = 0;
+        return -1;
+    }
     while (!woken)
         next(1);
     woken = 0;
@@ -88,6 +103,7 @@ static int ksceKernelWaitEventFlag(SceUID flag, unsigned int bits, int mode,
 static int ksceKernelDelayThread(unsigned int duration)
 {
     assert(duration == CTRL_REFRESH_US);
+    clock_us += duration;
     polls++;
     next(0);
     return 0;
@@ -165,6 +181,17 @@ class InputThreadTests(unittest.TestCase):
                 vitacompanion_input_wake(); break;
             case 6: case 7: assert(!slept); break;
             case 8: assert(slept); break;""", "")
+
+    def test_dark_screen_is_checked_every_second(self):
+        self.run_scenario("""
+            case 0: assert(slept); clock_us = 9000000; panel_work = 2;
+                vitacompanion_input_wake(); break;
+            case 1: assert(!slept); panel_off = 1; break;
+            /* Not right away, and then once per second. */
+            case 2: assert(slept && panel_checks == 0); break;
+            case 3: assert(slept && panel_checks == 1); break;
+            case 4: assert(slept && panel_checks == 2); panel_off = 0; break;
+            case 5: assert(slept && panel_checks == 2); break;""", "")
 
     def test_usb_is_watched(self):
         self.run_scenario("""

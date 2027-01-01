@@ -1,16 +1,16 @@
-/* The panel alone, off and on. scePowerRequestDisplayOff() is the power
- * button: the shell locks the console and stops the running app, so a game
- * shown on a PC would no longer answer. Here only the OLED or LCD goes dark
- * and everything else stays as it was. */
+/* The panel alone, off and on. scePowerRequestDisplayOff() is different: the
+ * shell locks the console and stops the running app, as with the power button.
+ * Here only the OLED or LCD goes dark and everything else stays as it was. */
 #include "panel.h"
 
-#include <psp2kern/kernel/threadmgr.h>
+#include <psp2kern/kernel/suspend.h>
 #include <psp2kern/types.h>
 #include <stdint.h>
 #include <taihen.h>
 
 #define OLED_BUSY ((int)0x803F0A05)
 #define RETRIES 100
+#define SETTLE_TRIES 6 /* about 50 ms */
 
 int module_get_export_func(SceUID pid, const char *modname,
     uint32_t libnid, uint32_t funcnid, uintptr_t *func);
@@ -57,20 +57,50 @@ void vitacompanion_panel_request(int on)
     want_off = !on;
 }
 
+int vitacompanion_panel_is_off(void)
+{
+    return is_off;
+}
+
+/* The system would still turn its display off after a while without input, and
+ * stop the app. Something else may also have lit the panel, such as the power
+ * button or waking up: it is not ours to turn off anymore then. */
+void vitacompanion_panel_keep_off(void)
+{
+    if (!is_off || !want_off)
+        return;
+    if (((int (*)(void))panel[PANEL_GET])() > 0)
+    {
+        is_off = 0;
+        want_off = 0;
+        return;
+    }
+    ksceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_DIMMING);
+}
+
 int vitacompanion_panel_update(void)
 {
     int result;
 
-    if (want_off == is_off || tries >= RETRIES)
+    if (want_off == is_off)
         return 0;
     if (!panel_state)
         look_up();
-    if (panel_state < 0)
+    if (panel_state < 0 || tries >= RETRIES)
+    {
+        want_off = is_off;
         return 0;
+    }
 
     ++tries;
     if (want_off)
     {
+        /* A dimmed panel gets its brightness back from this, a moment later:
+         * turn it off after that, or it would light up again. */
+        if (tries == 1)
+            ksceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_OLED_DIMMING);
+        if (tries <= SETTLE_TRIES)
+            return 1;
         brightness = ((int (*)(void))panel[PANEL_GET])();
         if (brightness > 0 && ((int (*)(void))panel[PANEL_OFF])() >= 0)
             is_off = 1;

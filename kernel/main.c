@@ -20,6 +20,7 @@
 #include <taihen.h>
 
 #define CTRL_REFRESH_US (8 * 1000)
+#define PANEL_CHECK_US (1000 * 1000)
 #define CTRL_EMULATION_SAMPLES 32
 #define TOUCH_EXT_MAX_BUFFERS 64
 #define SCE_TOUCH_USER_LIBRARY_NID 0x3E4F4A81
@@ -220,6 +221,7 @@ static void record_touch_samples(unsigned int port,
 
 static int ctrl_thread(unsigned int args, void *argp)
 {
+    uint64_t panel_checked = 0;
     uint32_t last_buttons = 0;
     int analog_was_active = 0;
     int pc_was_there = 0;
@@ -234,6 +236,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_state right;
         int analog_active;
         int panel_busy;
+        uint64_t now;
         int pc_is_there = vitacompanion_usb_connected();
 
         /* With vitastream owning the port there is no detach call here. */
@@ -292,6 +295,14 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_was_active = analog_active;
 
         panel_busy = vitacompanion_panel_update();
+        now = ksceKernelGetSystemTimeWide();
+        if (!vitacompanion_panel_is_off())
+            panel_checked = now;
+        else if (now - panel_checked >= PANEL_CHECK_US)
+        {
+            vitacompanion_panel_keep_off();
+            panel_checked = now;
+        }
 
         /* The emulated input has to be renewed, and a recording or the USB
          * connection watched. Otherwise there is nothing to do before the
@@ -301,8 +312,13 @@ static int ctrl_thread(unsigned int args, void *argp)
             vitacompanion_usb_active() || usb_input_lost)
             ksceKernelDelayThread(CTRL_REFRESH_US);
         else
+        {
+            SceUInt timeout = PANEL_CHECK_US;
+
             ksceKernelWaitEventFlag(ctrl_wake_flag, 1,
-                SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR, NULL, NULL);
+                SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR, NULL,
+                vitacompanion_panel_is_off() ? &timeout : NULL);
+        }
     }
 
     record_requested = 0;

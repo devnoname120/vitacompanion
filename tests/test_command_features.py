@@ -124,7 +124,7 @@ class CommandFeatureTests(unittest.TestCase):
                 return 0;
             }
             int scePowerRequestDisplayOn(void) { return 0; }
-            int scePowerRequestDisplayOff(void) { return 0; }
+            void nosleep_request_standby(void) { }
             int vitaCompanionKernelSetPanel(int on)
             {
                 (void)on;
@@ -243,9 +243,9 @@ class CommandFeatureTests(unittest.TestCase):
                     "reboot    \t\tReboot the console\n"
                     "record    \t\tStart or stop input recording\n"
                     "release   \t\tRelease a synthetic input\n"
-                    "panel     \t\tTurn only the panel on or off: the app goes on\n"
-                    "screen    \t\tTurn the screen on or off\n"
+                    "screen    \t\tTurn the screen on or off: the app goes on\n"
                     "screenshot\t\tRequest a native screenshot\n"
+                    "standby   \t\tPut the console in standby mode\n"
                     "umod      \t\tLoad, unload or reload a user plugin, in SceShell or an app\n"
                     "uninstall \t\tUninstall an app by Title ID\n"
                     "usb       \t\tControl the USB connection: on, off, auto, manual, video or status\n"

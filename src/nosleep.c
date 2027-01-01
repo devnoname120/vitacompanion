@@ -3,7 +3,7 @@
  *
  * The power button only turns the screen off: what puts the console to sleep
  * is the same timer, 15 seconds later. So leave the timer alone after a press,
- * until the screen is back on.
+ * until the screen is back on, unless "powerbutton=screen" is in the config.
  */
 #include "nosleep.h"
 
@@ -16,8 +16,10 @@
 #include <string.h>
 
 #define CONFIG_KEY "nosleep"
+#define BUTTON_KEY "powerbutton"
 #define MIN_BATTERY_PERCENT 20
 #define NOSLEEP_INTERVAL_US (1000 * 1000)
+#define STANDBY_DELAY 2 /* intervals */
 
 /* VitaSDK has no names for these. */
 #define POWER_DISPLAY_OFF 0x00400000u /* set for as long as it is off */
@@ -35,6 +37,8 @@ static const char *const names[] = {
 static SceUID nosleep_thid = -1;
 static volatile nosleep_mode mode = NOSLEEP_ALWAYS;
 static volatile bool sleep_requested;
+static volatile int standby_countdown;
+static bool button_only_screen;
 
 bool nosleep_parse_mode(const char *name, nosleep_mode *value)
 {
@@ -84,7 +88,8 @@ static int power_callback(int notify_id, int notify_count, int power_info,
 
     if (!((unsigned int)power_info & POWER_DISPLAY_OFF))
         sleep_requested = false;
-    else if ((unsigned int)power_info & POWER_BUTTON_PRESS)
+    else if (((unsigned int)power_info & POWER_BUTTON_PRESS) &&
+        !button_only_screen)
         sleep_requested = true;
     return 0;
 }
@@ -109,6 +114,8 @@ static int nosleep_thread(unsigned int args, void *argp)
     {
         if (should_stay_awake())
             sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+        if (standby_countdown > 0 && --standby_countdown == 0)
+            scePowerRequestSuspend();
         sceKernelDelayThreadCB(NOSLEEP_INTERVAL_US);
     }
 
@@ -132,6 +139,10 @@ int nosleep_start(void)
 
     mode = NOSLEEP_ALWAYS;
     sleep_requested = false;
+    standby_countdown = 0;
+    button_only_screen =
+        config_get(BUTTON_KEY, saved, sizeof(saved)) >= 0 &&
+        !strcmp(saved, "screen");
     if (config_get(CONFIG_KEY, saved, sizeof(saved)) >= 0 &&
         nosleep_parse_mode(saved, &saved_mode))
         mode = saved_mode;
@@ -169,6 +180,11 @@ int nosleep_set_mode(nosleep_mode new_mode)
 {
     mode = new_mode;
     return config_set(CONFIG_KEY, names[new_mode]);
+}
+
+void nosleep_request_standby(void)
+{
+    standby_countdown = STANDBY_DELAY;
 }
 
 nosleep_mode nosleep_get_mode(void)

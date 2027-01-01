@@ -43,9 +43,9 @@ const cmd_definition cmd_definitions[] = {
     {.name = "reboot", .description = "Reboot the console", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_reboot},
     {.name = "record", .description = "Start or stop input recording", .min_arg_count = 1, .max_arg_count = 1, .validator = &validate_record, .executor = &cmd_record},
     {.name = "release", .description = "Release a synthetic input", .min_arg_count = 1, .max_arg_count = 2, .validator = &validate_release, .executor = &cmd_release},
-    {.name = "panel", .description = "Turn only the panel on or off: the app goes on", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_panel},
-    {.name = "screen", .description = "Turn the screen on or off", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
+    {.name = "screen", .description = "Turn the screen on or off: the app goes on", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_screen},
     {.name = "screenshot", .description = "Request a native screenshot", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_screenshot},
+    {.name = "standby", .description = "Put the console in standby mode", .min_arg_count = 0, .max_arg_count = 0, .validator = NULL, .executor = &cmd_standby},
     {.name = "umod", .description = "Load, unload or reload a user plugin, in SceShell or an app", .min_arg_count = 2, .max_arg_count = 4, .validator = &validate_plugin, .executor = &cmd_plugin},
     {.name = "uninstall", .description = "Uninstall an app by Title ID", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_uninstall},
     {.name = "usb", .description = "Control the USB connection: on, off, auto, manual, video or status", .min_arg_count = 1, .max_arg_count = 1, .validator = NULL, .executor = &cmd_usb},
@@ -308,29 +308,28 @@ void cmd_record(char **arg_list, size_t arg_count, char *res_msg) {
     strcpy(res_msg, "Error: Recording could not be represented as a complete replay.\n");
 }
 
-void cmd_panel(char **arg_list, size_t arg_count, char *res_msg) {
+void cmd_screen(char **arg_list, size_t arg_count, char *res_msg) {
   char *state = arg_list[1];
 
-  if (!strcmp(state, "on") || !strcmp(state, "off")) {
-    vitaCompanionKernelSetPanel(state[1] == 'n');
-    snprintf(res_msg, CMD_RESPONSE_MAX, "Turning panel %s...\n", state);
+  (void)arg_count;
+  if (!strcmp(state, "on")) {
+    vitaCompanionKernelSetPanel(1);
+    /* The system may have turned it off as well. */
+    scePowerRequestDisplayOn();
+    strcpy(res_msg, "Turning screen on...\n");
+  } else if (!strcmp(state, "off")) {
+    vitaCompanionKernelSetPanel(0);
+    strcpy(res_msg, "Turning screen off...\n");
   } else {
     strcpy(res_msg, "Error: param should be 'on' or 'off'\n");
   }
 }
 
-void cmd_screen(char **arg_list, size_t arg_count, char *res_msg) {
-  char *state = arg_list[1];
-
-  if (!strcmp(state, "on")) {
-    scePowerRequestDisplayOn();
-    strcpy(res_msg, "Turning display on...\n");
-  } else if (!strcmp(state, "off")) {
-    scePowerRequestDisplayOff();
-    strcpy(res_msg, "Turning display off...\n");
-  } else {
-    strcpy(res_msg, "Error: param should be 'on' or 'off'\n");
-  }
+void cmd_standby(char **arg_list, size_t arg_count, char *res_msg) {
+  (void)arg_list;
+  (void)arg_count;
+  nosleep_request_standby();
+  strcpy(res_msg, "Entering standby...\n");
 }
 
 static bool validate_press(char **arg_list, size_t arg_count,

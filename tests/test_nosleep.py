@@ -30,6 +30,7 @@ int sceKernelDeleteCallback(SceUID callback);
 int scePowerIsPowerOnline(void);
 int scePowerGetBatteryLifePercent(void);
 int scePowerRegisterCallback(int callback);
+int scePowerRequestSuspend(void);
 int scePowerUnregisterCallback(int callback);
 """,
 }
@@ -48,6 +49,8 @@ HARNESS = r"""
 
 volatile int run = 1;
 static char saved[16]; /* empty: not in the file */
+static const char *button;
+static int suspends;
 static int disk_full;
 static int plugged, percent = 50;
 static int (*thread)(unsigned int, void *);
@@ -57,7 +60,13 @@ static int step(int second);
 
 int config_get(const char *key, char *value, size_t capacity)
 {
-    assert(!strcmp(key, "nosleep") && capacity >= sizeof(saved));
+    assert(capacity >= sizeof(saved));
+    if (!strcmp(key, "powerbutton"))
+    {
+        strcpy(value, button ? button : "");
+        return button ? 0 : -1;
+    }
+    assert(!strcmp(key, "nosleep"));
     strcpy(value, saved);
     return saved[0] ? 0 : -1;
 }
@@ -112,6 +121,7 @@ int scePowerUnregisterCallback(int id)
     return 0;
 }
 int scePowerIsPowerOnline(void) { return plugged; }
+int scePowerRequestSuspend(void) { suspends++; return 0; }
 int scePowerGetBatteryLifePercent(void) { return percent; }
 
 /* After every second: whether the sleep timer was reset in it. */
@@ -198,6 +208,24 @@ class NosleepTests(unittest.TestCase):
             case 6: assert(ticked); return 0;
             }
             return 0;""", "start(); assert(second == 7);")
+
+    def test_power_button_only_turns_off_the_screen(self):
+        for value, awake in (("screen", 1), ("standby", 0), ("?", 0)):
+            self.run_scenario("""
+                if (second == 0)
+                    power(OFF | BUTTON);
+                else
+                    assert(ticked == %d);
+                return second < 2;""" % awake,
+                              'button = "%s"; start();' % value)
+
+    def test_standby(self):
+        """After the reply, and once."""
+        self.run_scenario("""
+            if (second == 1)
+                nosleep_request_standby();
+            assert(suspends == (second >= 3));
+            return second < 6;""", "start();")
 
     def test_mode_is_saved(self):
         self.run_scenario("return 0;", """
