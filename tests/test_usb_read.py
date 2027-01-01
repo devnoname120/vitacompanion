@@ -534,5 +534,55 @@ int main(void)
             subprocess.run([str(program)], check=True)
 
 
+class UsbAutoTests(unittest.TestCase):
+    def test_setting_and_old_file(self):
+        source = USER_SOURCE.read_text(encoding="utf-8")
+        code = r"""
+#include <assert.h>
+#include <string.h>
+#define CONFIG_KEY "usb"
+#define OLD_AUTO_FILE "old"
+typedef struct { int unused; } SceIoStat;
+static const char *saved;
+static int old_file;
+static int config_get(const char *key, char *value, size_t capacity)
+{
+    assert(!strcmp(key, "usb") && capacity >= 16);
+    if (!saved)
+        return -1;
+    strcpy(value, saved);
+    return 0;
+}
+static int sceIoGetstat(const char *path, SceIoStat *stat)
+{
+    (void)stat;
+    assert(!strcmp(path, "old"));
+    return old_file ? 0 : -1;
+}
+""" + function(source, "auto_enabled") + r"""
+int main(void)
+{
+    assert(!auto_enabled());
+    old_file = 1;
+    assert(auto_enabled());
+    saved = "manual";
+    assert(!auto_enabled());
+    old_file = 0;
+    saved = "auto";
+    assert(auto_enabled());
+    saved = "?";
+    assert(!auto_enabled());
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "auto.c"
+            program = pathlib.Path(directory) / "auto"
+            path.write_text(code, encoding="utf-8")
+            subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall",
+                            str(path), "-o", str(program)], check=True)
+            subprocess.run([str(program)], check=True)
+
+
 if __name__ == "__main__":
     unittest.main()

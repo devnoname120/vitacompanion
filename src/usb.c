@@ -22,6 +22,7 @@
 
 #include "cmd.h"
 #include "command_limits.h"
+#include "config.h"
 #include "usb.h"
 
 #define BLOCK_SIZE 512
@@ -32,7 +33,9 @@
 #define GET_CHUNK_SIZE (12 * PIECE_SIZE)
 #define DATA_TIMEOUT_US (5 * 1000 * 1000)
 #define WRITE_TIMEOUT_US (15 * 1000 * 1000)
-#define AUTO_FILE "ur0:tai/vitacompanion_usb.txt"
+#define CONFIG_KEY "usb"
+/* Up to version 1.13, this file existed if the connection starts at boot. */
+#define OLD_AUTO_FILE "ur0:tai/vitacompanion_usb.txt"
 #define VIDEO_PLUGIN "ur0:tai/vitastream.skprx"
 #define AUTO_DELAY_MS 15000
 
@@ -420,9 +423,12 @@ static void handle_request(usb_request *request)
 
 static int auto_enabled(void)
 {
+    char value[16];
     SceIoStat stat;
 
-    return sceIoGetstat(AUTO_FILE, &stat) >= 0;
+    if (config_get(CONFIG_KEY, value, sizeof(value)) >= 0)
+        return !strcmp(value, "auto");
+    return sceIoGetstat(OLD_AUTO_FILE, &stat) >= 0;
 }
 
 /*
@@ -530,16 +536,11 @@ void cmd_usb(char **arg_list, size_t arg_count, char *res_msg)
         result = vitaCompanionKernelUsbStart();
     else if (!strcmp(action, "off"))
         result = vitaCompanionKernelUsbStop();
-    else if (!strcmp(action, "auto"))
+    else if (!strcmp(action, "auto") || !strcmp(action, "manual"))
     {
-        result = sceIoOpen(AUTO_FILE, SCE_O_WRONLY | SCE_O_CREAT, 0666);
+        result = config_set(CONFIG_KEY, action);
         if (result >= 0)
-            result = sceIoClose(result);
-    }
-    else if (!strcmp(action, "manual"))
-    {
-        if (auto_enabled())
-            result = sceIoRemove(AUTO_FILE);
+            sceIoRemove(OLD_AUTO_FILE);
     }
     else if (!strcmp(action, "video"))
     {
