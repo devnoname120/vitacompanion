@@ -7,7 +7,7 @@ later, macOS and Linux need no driver. `usb off` restores the stock USB driver
 
 `config usb auto` also does it 15 seconds after every boot, and `config usb manual`
 undoes that (`usb auto` and `usb manual` still work). This is kept in
-`ur0:tai/vitacompanion.cfg` as `usb=auto` or `usb=manual`.
+`ur0:tai/vitacompanion/vitacompanion.cfg` as `usb=auto` or `usb=manual`.
 `usb status` shows the current state.
 
 `tools/vcusb.py` is the client. It needs Python 3.8 and nothing else:

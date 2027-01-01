@@ -30,22 +30,33 @@ make
 # Install
 
 Run VitaShell on your PS Vita, press SELECT to activate the FTP server and
-copy both `vitacompanion.suprx` and `vitacompanion_kernel.skprx` to
-`ur0:/tai`. Add the kernel module under `*KERNEL` and the user module under
-`*main` in `ur0:/tai/config.txt`:
+create the folder `ur0:/tai/vitacompanion`. Copy `vitacompanion.suprx`,
+`vitacompanion_kernel.skprx` and `vitacompanion_settings.suprx` to it, and add
+them to `ur0:/tai/config.txt`:
 
 ```
 *KERNEL
-ur0:tai/vitacompanion_kernel.skprx
+ur0:tai/vitacompanion/vitacompanion_kernel.skprx
 
 *main
-ur0:tai/vitacompanion.suprx
+ur0:tai/vitacompanion/vitacompanion.suprx
+
+*NPXS10015
+ur0:tai/vitacompanion/vitacompanion_settings.suprx
 ```
 
-The two modules are loaded separately by taiHEN. The kernel module is required
+The last one is optional: it adds a page for the [settings](#settings) to the
+Settings app. It is only loaded while that app is open.
+
+The kernel and user modules are loaded separately by taiHEN. The kernel module is required
 because the user module imports its input API; the user module does not load
-the kernel module itself. Reboot after replacing either module so older copies
-are not left resident in memory.
+the kernel module itself. Always replace all of them together, and reboot
+afterwards so older copies are not left resident in memory.
+
+Up to version 1.14 the files were in `ur0:/tai` itself. That still works. To move
+them to the folder, change their lines in `config.txt` rather than adding new ones,
+and delete the old copies after a reboot. VitaCompanion moves its settings by
+itself.
 
 # Memory allocation
 
@@ -182,18 +193,21 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 echo 'config nosleep plugged' | nc IP_TO_PSVITA 1338
 ```
 
-They are kept in `ur0:tai/vitacompanion.cfg`. VitaCompanion creates this file at
-boot, with a comment for each setting, and adds the settings that are missing. It
-can also be edited by hand, on Windows too, and is read at boot. Lines that start
-with `#` are comments:
+With `vitacompanion_settings.suprx` [installed](#install), they can also be changed
+in the Settings app of the console, under VitaCompanion.
+
+They are kept in `ur0:tai/vitacompanion/vitacompanion.cfg`. VitaCompanion creates
+this file at boot, with a comment for each setting, and adds the settings that are
+missing. It can also be edited by hand, on Windows too, and is read at boot. Lines
+that start with `#` are comments:
 
 ```
 # Stay awake: never, plugged, battery (plugged in, or 20% or more), always
 nosleep=plugged
 ```
 
-`ur0:tai/vitacompanion_state.cfg` is not for you to edit: VitaCompanion keeps what
-it has to remember there.
+`vitacompanion_state.cfg`, next to it, is not for you to edit: VitaCompanion keeps
+what it has to remember there.
 
 ### No-sleep
 

@@ -21,6 +21,8 @@ int sceIoRemove(const char *path);
 int sceIoRename(const char *from, const char *to);
 """
 
+STAT = "int sceIoMkdir(const char *path, int mode);\n"
+
 # The program runs "get key" or "set key value", like the Vita would.
 HARNESS = r"""
 #include "config.h"
@@ -28,11 +30,13 @@ HARNESS = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 int sceKernelDelayThread(unsigned int delay) { return usleep(delay); }
@@ -87,6 +91,10 @@ int sceIoWrite(SceUID fd, const void *data, unsigned int size)
 }
 int sceIoClose(SceUID fd) { return result_of(close(fd)); }
 int sceIoRemove(const char *path) { return result_of(unlink(host(path))); }
+int sceIoMkdir(const char *path, int mode)
+{
+    return result_of(mkdir(host(path), mode));
+}
 int sceIoRename(const char *from, const char *to)
 {
     if (fails("power"))
@@ -137,6 +145,7 @@ class ConfigTests(unittest.TestCase):
         tmp = pathlib.Path(cls.build.name)
         (tmp / "psp2" / "io").mkdir(parents=True)
         (tmp / "psp2" / "io" / "fcntl.h").write_text(FCNTL, encoding="utf-8")
+        (tmp / "psp2" / "io" / "stat.h").write_text(STAT, encoding="utf-8")
         (tmp / "psp2" / "kernel").mkdir()
         (tmp / "psp2" / "kernel" / "threadmgr.h").write_text(
             "int sceKernelDelayThread(unsigned int delay);\n",
@@ -152,13 +161,15 @@ class ConfigTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.folder = pathlib.Path(directory.name)
+        self.tai = pathlib.Path(directory.name)
+        self.folder = self.tai / "vitacompanion"
+        self.folder.mkdir()
         self.file = self.folder / "vitacompanion.cfg"
         self.new = self.folder / "vitacompanion.cfg.new"
 
     def run_program(self, *arguments, fail=""):
         result = subprocess.run(
-            [str(self.program), *arguments], cwd=self.folder,
+            [str(self.program), *arguments], cwd=self.tai,
             env={**os.environ, "FAIL": fail}, capture_output=True, text=True,
             timeout=30)
         self.assertEqual("", result.stderr)
@@ -197,6 +208,34 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(
             before, (self.file.stat().st_mtime_ns, self.file.stat().st_ino))
         self.assertEqual("manual", self.get("usb"))
+
+    def test_files_of_version_1_14_are_moved(self):
+        self.folder.rmdir()
+        self.assertEqual(0, self.run_program("start", "manual").returncode)
+        self.assertEqual("always", self.get("nosleep"))
+        text = self.file.read_bytes().replace(b"always\n", b"never\n")
+        self.file.unlink()
+        old = self.tai / "vitacompanion.cfg"
+        old_state = self.tai / "vitacompanion_state.cfg"
+
+        # The folder may be there already, with the plugins.
+        for name in ("vitacompanion.cfg", "vitacompanion.cfg.new"):
+            (self.tai / name).write_bytes(text)
+            old_state.write_bytes(b"syscon_backup=1\n")
+            self.assertEqual(0, self.run_program("start", "manual").returncode)
+            self.assertEqual("never", self.get("nosleep"))
+            self.assertEqual(
+                "1", self.run_program("recall", "syscon_backup").stdout)
+            self.assertEqual([self.folder], list(self.tai.iterdir()))
+            for file in self.folder.iterdir():
+                file.unlink()
+
+        # Newer files are not replaced.
+        self.file.write_bytes(text)
+        old.write_bytes(b"nosleep=plugged\n")
+        self.assertEqual(0, self.run_program("start", "manual").returncode)
+        self.assertEqual("never", self.get("nosleep"))
+        self.assertEqual(b"nosleep=plugged\n", old.read_bytes())
 
     def test_missing_settings_are_added(self):
         self.file.write_bytes(b"# mine\r\nnosleep=never\r\nother=1")

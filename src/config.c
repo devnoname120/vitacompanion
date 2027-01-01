@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -265,6 +266,23 @@ static int set_value(const config_file *file, const char *key,
     return size;
 }
 
+/* Version 1.14 kept the files next to the folder. */
+static void move_old_files(void)
+{
+    static const char *const files[][2] = {
+        {CONFIG_FOLDER ".cfg", CONFIG_FILE},
+        {CONFIG_FOLDER ".cfg.new", CONFIG_FILE ".new"},
+        {CONFIG_FOLDER "_state.cfg", STATE_FILE},
+        {CONFIG_FOLDER "_state.cfg.new", STATE_FILE ".new"},
+    };
+    unsigned int i;
+
+    sceIoMkdir(CONFIG_FOLDER, 0777);
+    /* This fails if the file is not there, or the new one is already. */
+    for (i = 0; i < sizeof(files) / sizeof(files[0]); ++i)
+        sceIoRename(files[i][0], files[i][1]);
+}
+
 int config_start(bool usb_automatic)
 {
     char *text = malloc(CONFIG_MAX + 1);
@@ -276,6 +294,7 @@ int config_start(bool usb_automatic)
     if (!text)
         return -1;
     lock();
+    move_old_files();
     size = read_file(&settings_file, text);
     for (i = 0; i < SETTING_COUNT && size >= 0; ++i)
     {

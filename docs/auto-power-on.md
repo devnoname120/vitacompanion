@@ -221,9 +221,9 @@ The read returns the committed bank, so the read-back proves the write. All
 changes of a command are in one commit. There is none if nothing changes, or if a
 step before it failed.
 
-The old values are saved as `syscon_backup` in `ur0:tai/vitacompanion_state.cfg`
-before the first write, and no write happens without that. Each command also prints
-them. `syscon restore` refuses values from another model.
+The old values are saved as `syscon_backup` in
+`ur0:tai/vitacompanion/vitacompanion_state.cfg` before the first write, and no write
+happens without that. Each command also prints them. `syscon restore` refuses values from another model.
 
 ## PS TV
 

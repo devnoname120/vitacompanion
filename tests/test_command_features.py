@@ -1327,7 +1327,7 @@ class CommandFeatureTests(unittest.TestCase):
             cmake_source,
         )
         self.assertIn(
-            "*KERNEL\nur0:tai/vitacompanion_kernel.skprx",
+            "*KERNEL\nur0:tai/vitacompanion/vitacompanion_kernel.skprx",
             readme,
         )
         self.assertIn(
