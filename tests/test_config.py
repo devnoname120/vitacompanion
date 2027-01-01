@@ -28,10 +28,29 @@ HARNESS = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/threadmgr.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+int sceKernelDelayThread(unsigned int delay) { return usleep(delay); }
+
+/* "race": two threads that each keep changing their own setting. */
+static void *change(void *key)
+{
+    char value[8];
+    int i;
+
+    for (i = 0; i <= 200; ++i)
+    {
+        snprintf(value, sizeof(value), "%d", i);
+        if (config_set(key, value) < 0)
+            exit(3);
+    }
+    return NULL;
+}
 
 static int result_of(int result)
 {
@@ -81,6 +100,14 @@ int main(int argc, char **argv)
 {
     char value[16];
 
+    if (argc == 2)
+    {
+        pthread_t other;
+
+        assert(!pthread_create(&other, NULL, change, "one"));
+        change("two");
+        return pthread_join(other, NULL);
+    }
     if (argc == 4)
         return config_set(argv[2], argv[3]) < 0;
     if (config_get(argv[2], value, sizeof(value)) < 0)
@@ -99,6 +126,10 @@ class ConfigTests(unittest.TestCase):
         tmp = pathlib.Path(cls.build.name)
         (tmp / "psp2" / "io").mkdir(parents=True)
         (tmp / "psp2" / "io" / "fcntl.h").write_text(FCNTL, encoding="utf-8")
+        (tmp / "psp2" / "kernel").mkdir()
+        (tmp / "psp2" / "kernel" / "threadmgr.h").write_text(
+            "int sceKernelDelayThread(unsigned int delay);\n",
+            encoding="utf-8")
         (tmp / "test.c").write_text(HARNESS, encoding="utf-8")
         cls.program = tmp / "config"
         subprocess.run([os.environ.get("CC", "cc"), "-std=gnu99", "-Wall",
@@ -128,6 +159,11 @@ class ConfigTests(unittest.TestCase):
 
     def set(self, key, value, **options):
         return self.run_program("set", key, value, **options).returncode
+
+    def test_changes_at_the_same_time_are_all_kept(self):
+        self.assertEqual(0, self.run_program("race").returncode)
+        self.assertEqual("200", self.get("one"))
+        self.assertEqual("200", self.get("two"))
 
     def test_get(self):
         self.assertIsNone(self.get("usb"))

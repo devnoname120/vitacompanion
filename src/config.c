@@ -1,6 +1,7 @@
 #include "config.h"
 
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/threadmgr.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,7 +103,21 @@ static int write_parts(SceUID fd, const char *const *parts,
     return 0;
 }
 
-int config_get(const char *key, char *value, size_t capacity)
+/* Commands, the USB connection and `recover` may all use the file. */
+static int busy;
+
+static void lock(void)
+{
+    while (__atomic_exchange_n(&busy, 1, __ATOMIC_ACQUIRE))
+        sceKernelDelayThread(1000);
+}
+
+static void unlock(void)
+{
+    __atomic_store_n(&busy, 0, __ATOMIC_RELEASE);
+}
+
+static int get_value(const char *key, char *value, size_t capacity)
 {
     char *text = malloc(CONFIG_MAX + 1);
     config_line line;
@@ -125,7 +140,7 @@ int config_get(const char *key, char *value, size_t capacity)
     return result;
 }
 
-int config_set(const char *key, const char *value)
+static int set_value(const char *key, const char *value)
 {
     char changed[LINE_MAX];
     char *text = malloc(CONFIG_MAX + 1);
@@ -188,5 +203,25 @@ int config_set(const char *key, const char *value)
 
 end:
     free(text);
+    return result;
+}
+
+int config_get(const char *key, char *value, size_t capacity)
+{
+    int result;
+
+    lock();
+    result = get_value(key, value, capacity);
+    unlock();
+    return result;
+}
+
+int config_set(const char *key, const char *value)
+{
+    int result;
+
+    lock();
+    result = set_value(key, value);
+    unlock();
     return result;
 }
