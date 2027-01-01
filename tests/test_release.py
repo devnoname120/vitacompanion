@@ -10,14 +10,15 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ReleaseConfigurationTests(unittest.TestCase):
-    def test_release_version_is_1_14(self):
+    def test_release_version_is_1_15(self):
         user_exports = (ROOT / "vitacompanion.yml").read_text()
         kernel_exports = (ROOT / "kernel" / "vitacompanion_kernel.yml").read_text()
+        page_exports = (ROOT / "settings" / "vitacompanion_settings.yml").read_text()
 
-        for exports in (user_exports, kernel_exports):
+        for exports in (user_exports, kernel_exports, page_exports):
             self.assertRegex(exports, r"(?m)^\s+major: 1$")
-            self.assertRegex(exports, r"(?m)^\s+minor: 14$")
-            self.assertNotRegex(exports, r"(?m)^\s+minor: 13$")
+            self.assertRegex(exports, r"(?m)^\s+minor: 15$")
+            self.assertNotRegex(exports, r"(?m)^\s+minor: 14$")
 
     def test_logging_is_compiled_out_by_default(self):
         cmake = (ROOT / "CMakeLists.txt").read_text()
