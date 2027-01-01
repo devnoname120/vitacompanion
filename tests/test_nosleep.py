@@ -26,6 +26,11 @@ SceUID sceKernelCreateCallback(const char *name, unsigned int attr,
     int (*callback)(int, int, int, void *), void *common);
 int sceKernelDeleteCallback(SceUID callback);
 """,
+    "vitacompanion_kernel.h": """
+#define VITACOMPANION_BUTTON_ON_BATTERY 1
+#define VITACOMPANION_BUTTON_ON_CHARGE 2
+int vitaCompanionKernelPollScreen(int button_only_screen);
+""",
     "psp2/power.h": """
 int scePowerIsPowerOnline(void);
 int scePowerGetBatteryLifePercent(void);
@@ -49,8 +54,8 @@ HARNESS = r"""
 
 volatile int run = 1;
 static char saved[16]; /* empty: not in the file */
-static const char *button;
-static int suspends;
+static const char *button, *charge;
+static int suspends, polls, only_screen;
 static int disk_full;
 static int plugged, percent = 50;
 static int (*thread)(unsigned int, void *);
@@ -61,10 +66,12 @@ static int step(int second);
 int config_get(const char *key, char *value, size_t capacity)
 {
     assert(capacity >= sizeof(saved));
-    if (!strcmp(key, "power_button"))
+    if (!strncmp(key, "power_button_on_", 16))
     {
-        strcpy(value, button ? button : "");
-        return button ? 0 : -1;
+        const char *set = strcmp(key + 16, "battery") ? charge : button;
+
+        strcpy(value, set ? set : "");
+        return set ? 0 : -1;
     }
     assert(!strcmp(key, "nosleep"));
     strcpy(value, saved);
@@ -118,6 +125,12 @@ int scePowerUnregisterCallback(int id)
 {
     assert(registered == id);
     registered = 0;
+    return 0;
+}
+int vitaCompanionKernelPollScreen(int value)
+{
+    polls++;
+    only_screen = value;
     return 0;
 }
 int scePowerIsPowerOnline(void) { return plugged; }
@@ -209,15 +222,15 @@ class NosleepTests(unittest.TestCase):
             }
             return 0;""", "start(); assert(second == 7);")
 
-    def test_power_button_only_turns_off_the_screen(self):
-        for value, awake in (("screen", 1), ("standby", 0), ("?", 0)):
+    def test_kernel_knows_what_the_power_button_does(self):
+        for battery, charge, expected in (
+                ("NULL", "NULL", 2), ('"screen_off"', '"screen_off"', 3),
+                ('"standby"', '"standby"', 0), ('"?"', '"?"', 2)):
             self.run_scenario("""
-                if (second == 0)
-                    power(OFF | BUTTON);
-                else
-                    assert(ticked == %d);
-                return second < 2;""" % awake,
-                              'button = "%s"; start();' % value)
+                assert(polls == second + 1 && only_screen == %d);
+                return second < 2;""" % expected,
+                              "button = %s; charge = %s; start();" %
+                              (battery, charge))
 
     def test_standby(self):
         """After the reply, and once."""
@@ -240,7 +253,7 @@ class NosleepTests(unittest.TestCase):
     def test_power_button_setting(self):
         source = (ROOT / "src" / "nosleep.c").read_text()
 
-        self.assertIn('config_set(BUTTON_KEY, only_screen ? "screen"', source)
+        self.assertIn('config_set(button_keys[on_charge], only_screen ? "screen_off"', source)
 
     def test_saved_values(self):
         self.run_scenario("return 0;", """

@@ -172,7 +172,8 @@ echo 'press cross; wait 100ms; release cross' | nc IP_TO_PSVITA 1338
 | Setting | Values (the first is the default) | Explanation |
 | ------- | ------ | ----------- |
 | `nosleep` | `always`, `never`, `plugged` or `battery` | when to keep the console awake, see [No-sleep](#no-sleep) |
-| `power_button` | `standby` or `screen` | what the power button does, see [No-sleep](#no-sleep) |
+| `power_button_on_battery` | `standby` or `screen_off` | what the power button does on battery, see [Screen and power button](#screen-and-power-button) |
+| `power_button_on_charge` | `screen_off` or `standby` | what it does while the console is plugged in |
 | `restart_on_crash` | `off` or `on` | restart the console after a crash or a freeze, see [Automatic power-on](#automatic-power-on) |
 | `usb` | `manual` or `auto` | whether to use the USB cable from every boot on, see [docs/usb.md](docs/usb.md) |
 | `wifi` | `reconnect` or `system` | whether to connect to the Wi-Fi again when the system has given up. It only tries for a few seconds after a start or a wake-up. `reconnect`, the default, tries again every 10 seconds for as long as it takes, unless the Wi-Fi is turned off, a game uses the ad hoc mode, or the battery is below 20% without a charger. It also undoes a disconnection in the settings of the console |
@@ -206,12 +207,28 @@ reachable. `config nosleep` changes when (`nosleep`, its name before, still work
 | `battery` | while it is plugged in, or its battery has 20% or more |
 | `always` or `on` | always (the default) |
 
-The power button puts the console in standby mode in every mode, about 15 seconds
-after the screen turned off. To only turn off the screen with it, and keep the
-console awake, use `config power_button screen`.
+`standby` puts the console in standby mode in every mode.
 
-The system still locks the console and stops the app then. `screen off` does
-neither, and `standby` always puts the console in standby mode.
+### Screen and power button
+
+While the console is plugged in, only the screen turns off: the console is not
+locked and the app goes on running.
+
+- The power button turns the screen off, and back on. When the console is unplugged
+  meanwhile, it goes to sleep.
+- When nothing was pressed or touched for as long as the system waits before it
+  locks the console, the screen turns off instead. Any button or touch turns it
+  back on, and also reaches the app.
+
+On battery the system does what it always does: it locks the console and stops the
+app, and the power button puts the console in standby mode about 15 seconds later,
+in every no-sleep mode.
+
+`power_button_on_battery` and `power_button_on_charge` change what the button does:
+with `screen_off` it only turns off the screen and the console stays awake, with
+`standby` it does what the system does.
+
+Holding the power button still shows the menu to turn off the console.
 
 ### Automatic power-on
 

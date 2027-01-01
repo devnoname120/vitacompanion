@@ -26,8 +26,12 @@ static const char *crash_value(void) {
   return recover_is_enabled() ? "on" : "off";
 }
 
-static const char *button_value(void) {
-  return nosleep_button_only_screen() ? "screen" : "standby";
+static const char *battery_button_value(void) {
+  return nosleep_button_only_screen(false) ? "screen_off" : "standby";
+}
+
+static const char *charge_button_value(void) {
+  return nosleep_button_only_screen(true) ? "screen_off" : "standby";
 }
 
 static const char *usb_value(void) {
@@ -36,21 +40,22 @@ static const char *usb_value(void) {
 
 static void set_button(char **arg_list, size_t arg_count, char *res_msg) {
   const char *value = arg_list[1];
+  bool on_charge = !strcmp(arg_list[0], "power_button_on_charge");
   char error[48] = "";
   int result = 0;
 
   (void)arg_count;
-  if (!strcmp(value, "screen") || !strcmp(value, "standby")) {
-    result = nosleep_set_button(!strcmp(value, "screen"));
+  if (!strcmp(value, "screen_off") || !strcmp(value, "standby")) {
+    result = nosleep_set_button(on_charge, !strcmp(value, "screen_off"));
   } else if (strcmp(value, "status")) {
-    strcpy(res_msg, "Error: value should be 'standby' or 'screen'\n");
+    strcpy(res_msg, "Error: value should be 'standby' or 'screen_off'\n");
     return;
   }
   if (result < 0)
     snprintf(error, sizeof(error), "Error: could not save it (0x%08X).\n", (unsigned int)result);
-  snprintf(res_msg, CMD_RESPONSE_MAX, "%s%s", nosleep_button_only_screen() ?
-    "The power button only turns off the screen.\n" :
-    "The power button puts the console in standby mode.\n", error);
+  snprintf(res_msg, CMD_RESPONSE_MAX, "%s, the power button %s.\n%s",
+    on_charge ? "Plugged in" : "On battery",
+    nosleep_button_only_screen(on_charge) ? "only turns off the screen" : "puts the console in standby mode", error);
 }
 
 static const char *wifi_value(void) {
@@ -88,7 +93,8 @@ static void set_usb(char **arg_list, size_t arg_count, char *res_msg) {
 
 static const setting settings[] = {
   {"nosleep", nosleep_value, cmd_nosleep},
-  {"power_button", button_value, set_button},
+  {"power_button_on_battery", battery_button_value, set_button},
+  {"power_button_on_charge", charge_button_value, set_button},
   {"restart_on_crash", crash_value, cmd_recover},
   {"usb", usb_value, set_usb},
   {"wifi", wifi_value, set_wifi},
@@ -112,5 +118,5 @@ void cmd_config(char **arg_list, size_t arg_count, char *res_msg) {
       return;
     }
   }
-  strcpy(res_msg, "Error: setting should be 'nosleep', 'power_button', 'restart_on_crash', 'usb' or 'wifi'\n");
+  strcpy(res_msg, "Error: setting should be 'nosleep', 'power_button_on_battery', 'power_button_on_charge', 'restart_on_crash', 'usb' or 'wifi'\n");
 }

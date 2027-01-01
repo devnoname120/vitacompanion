@@ -28,7 +28,7 @@ class SettingsTests(unittest.TestCase):
 
             static char out[65536];
             static char last[64];
-            static bool only_screen;
+            static bool only_screen, charge_only_screen = true;
             static int automatic, save_result;
             static bool reconnects = true;
 
@@ -53,10 +53,16 @@ class SettingsTests(unittest.TestCase):
             { return mode == NOSLEEP_BATTERY ? "battery" : "?"; }
             bool recover_is_enabled(void) { return true; }
             int usb_is_automatic(void) { return automatic; }
-            bool nosleep_button_only_screen(void) { return only_screen; }
-            int nosleep_set_button(bool value)
+            bool nosleep_button_only_screen(bool on_charge)
             {
-                only_screen = value;
+                return on_charge ? charge_only_screen : only_screen;
+            }
+            int nosleep_set_button(bool on_charge, bool value)
+            {
+                if (on_charge)
+                    charge_only_screen = value;
+                else
+                    only_screen = value;
                 return save_result;
             }
 
@@ -73,7 +79,8 @@ class SettingsTests(unittest.TestCase):
             {
                 /* As in the file. */
                 run(NULL, NULL);
-                CHECK(!strcmp(out, "nosleep=battery\npower_button=standby\n"
+                CHECK(!strcmp(out, "nosleep=battery\npower_button_on_battery=standby\n"
+                    "power_button_on_charge=screen_off\n"
                     "restart_on_crash=on\nusb=manual\nwifi=reconnect\n"));
                 automatic = 1;
                 run(NULL, NULL);
@@ -92,19 +99,23 @@ class SettingsTests(unittest.TestCase):
                 run("usb", "off");
                 CHECK(!last[0] && strstr(out, "Error: value should be"));
 
-                run("power_button", "screen");
+                run("power_button_on_battery", "screen_off");
                 CHECK(only_screen && !strcmp(out,
-                    "The power button only turns off the screen.\n"));
-                run("power_button", NULL);
+                    "On battery, the power button only turns off the screen.\n"));
+                run("power_button_on_battery", NULL);
                 CHECK(only_screen && !strstr(out, "Error"));
-                run("power_button", "off");
+                run("power_button_on_battery", "off");
                 CHECK(only_screen && strstr(out, "Error: value should be"));
+                run("power_button_on_charge", "standby");
+                CHECK(only_screen && !charge_only_screen && !strcmp(out,
+                    "Plugged in, the power button puts the console in standby "
+                    "mode.\n"));
                 run("wifi", "system");
                 CHECK(!reconnects && strstr(out, "The system alone"));
                 run("wifi", "on");
                 CHECK(!reconnects && strstr(out, "Error: value should be"));
                 save_result = -1;
-                run("power_button", "standby");
+                run("power_button_on_battery", "standby");
                 CHECK(!only_screen && strstr(out, "Error: could not save it"));
 
                 run("volume", NULL);

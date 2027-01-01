@@ -14,6 +14,11 @@ int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active);
 int vitaCompanionKernelSetTouch(int port, int slot_and_active, int x, int y);
 int vitaCompanionKernelReset(void);
 int vitaCompanionKernelSetPanel(int on);
+/* When the power button only turns the screen off. */
+#define VITACOMPANION_BUTTON_ON_BATTERY 1
+#define VITACOMPANION_BUTTON_ON_CHARGE 2
+/* To be called every second. */
+int vitaCompanionKernelPollScreen(int button_only_screen);
 int vitaCompanionKernelRequestReboot(void);
 int vitaCompanionKernelForceReboot(void);
 int vitaCompanionKernelRecordStart(void);

@@ -58,6 +58,16 @@ static int vitacompanion_panel_update(void)
 {
     return panel_work > 0 && --panel_work > 0;
 }
+static unsigned int vitacompanion_panel_interval(void)
+{
+    return PANEL_CHECK_US;
+}
+static int button_work;
+static int vitacompanion_button_update(uint64_t now)
+{
+    assert(now == clock_us);
+    return button_work > 0 && --button_work > 0;
+}
 static int vitacompanion_panel_is_off(void) { return panel_off; }
 static void vitacompanion_panel_keep_off(void) { panel_checks++; }
 static uint64_t ksceKernelGetSystemTimeWide(void) { return clock_us; }

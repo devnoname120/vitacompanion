@@ -67,6 +67,8 @@ add_executable(vitacompanion_kernel
         kernel/input_wake.h
         kernel/module.c
         kernel/module.h
+        kernel/button.c
+        kernel/button.h
         kernel/panel.c
         kernel/panel.h
         kernel/reboot.c

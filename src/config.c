@@ -31,8 +31,10 @@ static const struct
 } settings[] = {
     {"nosleep", "always",
         "Stay awake: never, plugged, battery (plugged in, or 20% or more), always"},
-    {"power_button", "standby",
-        "The power button: standby, screen (only turns the screen off)"},
+    {"power_button_on_battery", "standby",
+        "The power button on battery: standby, screen_off"},
+    {"power_button_on_charge", "screen_off",
+        "The power button when plugged in: screen_off, standby"},
     {"restart_on_crash", "off",
         "Restart the console after a crash or a freeze: off, on"},
     {"usb", "manual",

@@ -179,7 +179,8 @@ class ConfigTests(unittest.TestCase):
     def test_created_with_comments_and_defaults(self):
         self.assertEqual(0, self.run_program("start", "manual").returncode)
         text = self.file.read_text()
-        for key, value in {"nosleep": "always", "power_button": "standby",
+        for key, value in {"nosleep": "always", "power_button_on_battery": "standby",
+                           "power_button_on_charge": "screen_off",
                            "restart_on_crash": "off", "usb": "manual",
                            "wifi": "reconnect"}.items():
             self.assertEqual(value, self.get(key))

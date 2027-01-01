@@ -2,6 +2,7 @@
 #include <vitacompanion_kernel.h>
 
 #include "touch_patch.h"
+#include "button.h"
 #include "input_wake.h"
 #include "module.h"
 #include "panel.h"
@@ -22,7 +23,6 @@
 #include <taihen.h>
 
 #define CTRL_REFRESH_US (8 * 1000)
-#define PANEL_CHECK_US (1000 * 1000)
 #define CTRL_EMULATION_SAMPLES 32
 #define TOUCH_EXT_MAX_BUFFERS 64
 #define SCE_TOUCH_USER_LIBRARY_NID 0x3E4F4A81
@@ -237,7 +237,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_state left;
         analog_state right;
         int analog_active;
-        int panel_busy;
+        int panel_busy, button_busy;
         uint64_t now;
         int pc_is_there = vitacompanion_usb_connected();
 
@@ -296,11 +296,12 @@ static int ctrl_thread(unsigned int args, void *argp)
         }
         analog_was_active = analog_active;
 
-        panel_busy = vitacompanion_panel_update();
         now = ksceKernelGetSystemTimeWide();
+        button_busy = vitacompanion_button_update(now);
+        panel_busy = vitacompanion_panel_update();
         if (!vitacompanion_panel_is_off())
             panel_checked = now;
-        else if (now - panel_checked >= PANEL_CHECK_US)
+        else if (now - panel_checked >= vitacompanion_panel_interval())
         {
             vitacompanion_panel_keep_off();
             panel_checked = now;
@@ -309,13 +310,13 @@ static int ctrl_thread(unsigned int args, void *argp)
         /* The emulated input has to be renewed, and a recording or the USB
          * connection watched. Otherwise there is nothing to do before the
          * next change: do not use the battery for it. */
-        if (buttons != 0 || analog_active || panel_busy ||
+        if (buttons != 0 || analog_active || panel_busy || button_busy ||
             record_requested || record_poll_state != 0 ||
             vitacompanion_usb_active() || usb_input_lost)
             ksceKernelDelayThread(CTRL_REFRESH_US);
         else
         {
-            SceUInt timeout = PANEL_CHECK_US;
+            SceUInt timeout = vitacompanion_panel_interval();
 
             ksceKernelWaitEventFlag(ctrl_wake_flag, 1,
                 SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR, NULL,
@@ -681,6 +682,17 @@ int vitaCompanionKernelSetPanel(int on)
     return 0;
 }
 
+int vitaCompanionKernelPollScreen(int button_only_screen)
+{
+    uint32_t sys;
+
+    ENTER_SYSCALL(sys);
+    vitacompanion_button_only_screen = button_only_screen;
+    vitacompanion_panel_idle();
+    EXIT_SYSCALL(sys);
+    return 0;
+}
+
 int vitaCompanionKernelRequestReboot(void)
 {
     return vitacompanion_reboot_request_power_event();
@@ -838,6 +850,7 @@ int module_start(SceSize argc, const void *args)
         goto fail_usb;
     }
 
+    vitacompanion_button_init();
     return SCE_KERNEL_START_SUCCESS;
 
 fail_usb:
@@ -873,6 +886,7 @@ int module_stop(SceSize argc, const void *args)
         ksceKernelWaitThreadEnd(ctrl_thread_id, NULL, NULL);
         ctrl_thread_id = -1;
     }
+    vitacompanion_button_term();
     ksceKernelDeleteEventFlag(ctrl_wake_flag);
     ctrl_wake_flag = -1;
 
