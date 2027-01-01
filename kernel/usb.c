@@ -8,6 +8,7 @@
  */
 #include <vitacompanion_kernel.h>
 
+#include "input_wake.h"
 #include "usb.h"
 
 #include <psp2kern/kernel/cpu.h>
@@ -399,6 +400,11 @@ int vitacompanion_usb_connected(void)
     return active && is_connected();
 }
 
+int vitacompanion_usb_active(void)
+{
+    return active;
+}
+
 void vitacompanion_usb_connection_lost(void)
 {
     rx_stale = 1;
@@ -460,6 +466,7 @@ int vitaCompanionKernelUsbStart(void)
     ksceKernelLockMutex(usb_mutex, 1, NULL);
     if (!active && !use_vitastream())
         result = run_switch(1);
+    vitacompanion_input_wake();
     ksceKernelUnlockMutex(usb_mutex, 1);
     EXIT_SYSCALL(state);
     return result;
@@ -476,6 +483,7 @@ int vitaCompanionKernelUsbStop(void)
         leave_vitastream();
     else if (active)
         result = run_switch(0);
+    vitacompanion_input_wake();
     ksceKernelUnlockMutex(usb_mutex, 1);
     EXIT_SYSCALL(state);
     return result;

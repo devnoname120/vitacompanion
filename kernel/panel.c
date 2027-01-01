@@ -57,16 +57,16 @@ void vitacompanion_panel_request(int on)
     want_off = !on;
 }
 
-void vitacompanion_panel_update(void)
+int vitacompanion_panel_update(void)
 {
     int result;
 
     if (want_off == is_off || tries >= RETRIES)
-        return;
+        return 0;
     if (!panel_state)
         look_up();
     if (panel_state < 0)
-        return;
+        return 0;
 
     ++tries;
     if (want_off)
@@ -74,7 +74,7 @@ void vitacompanion_panel_update(void)
         brightness = ((int (*)(void))panel[PANEL_GET])();
         if (brightness > 0 && ((int (*)(void))panel[PANEL_OFF])() >= 0)
             is_off = 1;
-        return;
+        return want_off != is_off;
     }
 
     /* The OLED comes back by itself when its brightness is set. */
@@ -83,4 +83,5 @@ void vitacompanion_panel_update(void)
     result = ((int (*)(int))panel[PANEL_SET])(brightness);
     if (result != OLED_BUSY) /* (still turning off: next round) */
         is_off = 0;
+    return want_off != is_off;
 }

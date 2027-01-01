@@ -64,6 +64,7 @@ add_library(ftpvita STATIC
 
 add_executable(vitacompanion_kernel
         kernel/main.c
+        kernel/input_wake.h
         kernel/module.c
         kernel/module.h
         kernel/panel.c

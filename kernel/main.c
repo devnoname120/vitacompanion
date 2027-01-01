@@ -2,6 +2,7 @@
 #include <vitacompanion_kernel.h>
 
 #include "touch_patch.h"
+#include "input_wake.h"
 #include "module.h"
 #include "panel.h"
 #include "reboot.h"
@@ -14,6 +15,7 @@
 #include <psp2kern/kernel/suspend.h>
 #include <psp2kern/kernel/sysmem/data_transfers.h>
 #include <psp2kern/kernel/threadmgr.h>
+#include <psp2kern/kernel/threadmgr/event_flags.h>
 #include <stdint.h>
 #include <taihen.h>
 
@@ -35,6 +37,7 @@ typedef struct {
 
 static SceUID state_mutex = -1;
 static SceUID ctrl_thread_id = -1;
+static SceUID ctrl_wake_flag = -1;
 static volatile int ctrl_thread_running;
 static volatile int record_requested;
 static volatile int record_poll_state;
@@ -68,6 +71,12 @@ static void state_unlock(void)
 {
     if (state_mutex >= 0)
         ksceKernelUnlockMutex(state_mutex, 1);
+}
+
+void vitacompanion_input_wake(void)
+{
+    if (ctrl_wake_flag >= 0)
+        ksceKernelSetEventFlag(ctrl_wake_flag, 1);
 }
 
 static void clear_state(void)
@@ -224,6 +233,7 @@ static int ctrl_thread(unsigned int args, void *argp)
         analog_state left;
         analog_state right;
         int analog_active;
+        int panel_busy;
         int pc_is_there = vitacompanion_usb_connected();
 
         /* With vitastream owning the port there is no detach call here. */
@@ -281,8 +291,18 @@ static int ctrl_thread(unsigned int args, void *argp)
         }
         analog_was_active = analog_active;
 
-        vitacompanion_panel_update();
-        ksceKernelDelayThread(CTRL_REFRESH_US);
+        panel_busy = vitacompanion_panel_update();
+
+        /* The emulated input has to be renewed, and a recording or the USB
+         * connection watched. Otherwise there is nothing to do before the
+         * next change: do not use the battery for it. */
+        if (buttons != 0 || analog_active || panel_busy ||
+            record_requested || record_poll_state != 0 ||
+            vitacompanion_usb_active() || usb_input_lost)
+            ksceKernelDelayThread(CTRL_REFRESH_US);
+        else
+            ksceKernelWaitEventFlag(ctrl_wake_flag, 1,
+                SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR, NULL, NULL);
     }
 
     record_requested = 0;
@@ -558,6 +578,7 @@ int vitaCompanionKernelSetButtons(uint32_t buttons, int pressed)
     else
         *state &= ~buttons;
     state_unlock();
+    vitacompanion_input_wake();
     EXIT_SYSCALL(sys);
     return 0;
 }
@@ -589,6 +610,7 @@ int vitaCompanionKernelSetAnalog(int stick, int x, int y, int active)
     analog_states[stick].y = active
         ? (uint8_t)y : VITACOMPANION_ANALOG_CENTER;
     state_unlock();
+    vitacompanion_input_wake();
     EXIT_SYSCALL(sys);
     return 0;
 }
@@ -632,7 +654,12 @@ int vitaCompanionKernelReset(void)
 
 int vitaCompanionKernelSetPanel(int on)
 {
+    uint32_t sys;
+
+    ENTER_SYSCALL(sys);
     vitacompanion_panel_request(on);
+    vitacompanion_input_wake();
+    EXIT_SYSCALL(sys);
     return 0;
 }
 
@@ -658,6 +685,7 @@ int vitaCompanionKernelRecordStart(void)
     }
     record_requested = 1;
     state_unlock();
+    vitacompanion_input_wake();
     for (waited = 0; waited < 500 && record_poll_state == 0; ++waited)
         ksceKernelDelayThread(1000);
     state_lock();
@@ -704,35 +732,23 @@ int module_start(SceSize argc, const void *args)
         "vitacompanion_input_mutex", 0, 0, NULL);
     if (state_mutex < 0)
         return SCE_KERNEL_START_FAILED;
+    ctrl_wake_flag = ksceKernelCreateEventFlag(
+        "vitacompanion_input_wake", 0, 0, NULL);
+    if (ctrl_wake_flag < 0)
+        goto fail_mutex;
 
     result = install_touch_hooks();
     if (result < 0)
-    {
-        ksceKernelDeleteMutex(state_mutex);
-        state_mutex = -1;
-        return SCE_KERNEL_START_FAILED;
-    }
-
+        goto fail_flag;
     result = vitacompanion_usb_init();
     if (result < 0)
-    {
-        release_touch_hooks();
-        ksceKernelDeleteMutex(state_mutex);
-        state_mutex = -1;
-        return SCE_KERNEL_START_FAILED;
-    }
+        goto fail_hooks;
 
     ctrl_thread_id = ksceKernelCreateThread(
         "vitacompanion_input_thread", ctrl_thread,
         0x40, 0x2000, 0, 0, NULL);
     if (ctrl_thread_id < 0)
-    {
-        vitacompanion_usb_term();
-        release_touch_hooks();
-        ksceKernelDeleteMutex(state_mutex);
-        state_mutex = -1;
-        return SCE_KERNEL_START_FAILED;
-    }
+        goto fail_usb;
 
     ctrl_thread_running = 1;
     result = ksceKernelStartThread(ctrl_thread_id, 0, NULL);
@@ -741,14 +757,22 @@ int module_start(SceSize argc, const void *args)
         ctrl_thread_running = 0;
         ksceKernelDeleteThread(ctrl_thread_id);
         ctrl_thread_id = -1;
-        vitacompanion_usb_term();
-        release_touch_hooks();
-        ksceKernelDeleteMutex(state_mutex);
-        state_mutex = -1;
-        return SCE_KERNEL_START_FAILED;
+        goto fail_usb;
     }
 
     return SCE_KERNEL_START_SUCCESS;
+
+fail_usb:
+    vitacompanion_usb_term();
+fail_hooks:
+    release_touch_hooks();
+fail_flag:
+    ksceKernelDeleteEventFlag(ctrl_wake_flag);
+    ctrl_wake_flag = -1;
+fail_mutex:
+    ksceKernelDeleteMutex(state_mutex);
+    state_mutex = -1;
+    return SCE_KERNEL_START_FAILED;
 }
 
 int module_stop(SceSize argc, const void *args)
@@ -764,11 +788,14 @@ int module_stop(SceSize argc, const void *args)
     state_unlock();
 
     ctrl_thread_running = 0;
+    vitacompanion_input_wake();
     if (ctrl_thread_id >= 0)
     {
         ksceKernelWaitThreadEnd(ctrl_thread_id, NULL, NULL);
         ctrl_thread_id = -1;
     }
+    ksceKernelDeleteEventFlag(ctrl_wake_flag);
+    ctrl_wake_flag = -1;
 
     release_touch_hooks();
     reset_ctrl_emulation();
