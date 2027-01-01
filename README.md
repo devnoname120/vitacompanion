@@ -176,8 +176,8 @@ reachable. `nosleep` changes when:
 | `always` or `on` | always (the default) |
 
 The mode is kept across reboots, in `ur0:tai/vitacompanion.cfg`. This file can
-also be edited by hand, and is read at boot. Lines that start with `#` are
-comments:
+also be edited by hand, on Windows too, and is read at boot. Lines that start
+with `#` are comments:
 
 ```
 nosleep=plugged

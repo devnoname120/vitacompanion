@@ -155,6 +155,20 @@ class ConfigTests(unittest.TestCase):
             self.file.read_bytes())
         self.assertEqual([self.file], list(self.folder.iterdir()))
 
+    def test_edited_on_windows(self):
+        self.file.write_bytes(
+            b"\xef\xbb\xbfnosleep=plugged\r\n# mine\r\nusb=auto\r\n")
+        self.assertEqual("plugged", self.get("nosleep"))
+        self.assertEqual("auto", self.get("usb"))
+        self.assertEqual(0, self.set("nosleep", "never"))
+        self.assertEqual(0, self.set("usb", "manual"))
+        self.assertEqual(
+            b"\xef\xbb\xbfnosleep=never\r\n# mine\r\nusb=manual\r\n",
+            self.file.read_bytes())
+        self.file.write_bytes(b"\xef\xbb\xbf")
+        self.assertEqual(0, self.set("usb", "auto"))
+        self.assertEqual("auto", self.get("usb"))
+
     def test_failures_keep_the_file(self):
         self.file.write_bytes(b"usb=auto\n")
         for failure in ("read", "write"):

@@ -32,13 +32,16 @@ static void trim(char **start, char **end)
         --*end;
 }
 
-/* Finds the line of a key. Comments start with #. */
+/* Finds the line of a key. Comments start with #. The lines may end with CRLF,
+ * and the file start with the mark that Notepad adds (UTF-8 BOM). */
 static bool find_line(char *text, size_t size, const char *key,
     config_line *line)
 {
     char *text_end = text + size;
     char *next;
 
+    if (size >= 3 && !memcmp(text, "\xEF\xBB\xBF", 3))
+        text += 3;
     for (line->start = text; line->start < text_end; line->start = next)
     {
         char *name = line->start;
