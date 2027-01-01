@@ -63,6 +63,19 @@ from an almost empty battery. If its voltage drops, the power goes out in the
 middle of the boot, and with `charger` that repeats without a limit. Nothing here
 changes these levels.
 
+Measured on the PCH-1000, with the current that the battery reports once per
+second (its average, so short peaks do not show):
+
+| | Battery |
+| --- | --- |
+| Boot, on battery | 220 to 490 mA out, about 1.8 W at most |
+| Boot, on a charging port (type 2), at 57% | 600 to 750 mA **in** |
+| Awake on that port, nearly full, idle and with three CPUs busy | 0 mA |
+
+So on such a port a boot needs nothing from the battery, and even leaves most of
+the current to charge it. The first 3 s of the boot, a game that uses the GPU, a
+computer port (type 1), and an almost empty battery were not measured.
+
 ## What the bottom USB port provides
 
 Syscon sorts what is plugged into the port by type:
