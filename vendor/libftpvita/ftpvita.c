@@ -38,8 +38,20 @@
 #endif
 #define NET_INIT_SIZE (64 * 1024)
 #define DEFAULT_FILE_BUF_SIZE (4 * 1024 * 1024)
+#ifndef DATA_SOCKET_TIMEOUT_US
 #define DATA_SOCKET_TIMEOUT_US (15 * 1000 * 1000)
+#endif
+#define DATA_ACCEPT_POLL_US (10 * 1000)
 #define CONTROL_SOCKET_SEND_TIMEOUT_US (15 * 1000 * 1000)
+/* How long a client may send no command. A transfer does not count. */
+#ifndef CONTROL_SOCKET_IDLE_TIMEOUT_US
+#define CONTROL_SOCKET_IDLE_TIMEOUT_US (5 * 60 * 1000 * 1000)
+#endif
+/* After that long it has to leave if its place is needed. */
+#ifndef CLIENT_EVICT_SECONDS
+#define CLIENT_EVICT_SECONDS 10
+#endif
+#define CLIENT_EVICT_WAIT_MS 1000
 #define SERVER_START_TIMEOUT_MS 5000
 #define ASCII_INPUT_SIZE 4096
 #define ASCII_OUTPUT_SIZE (ASCII_INPUT_SIZE * 2 + 2)
@@ -118,18 +130,19 @@ static void log_func(ftpvita_log_cb_t log_cb, const char *s, ...)
 #define DEBUG(...) ((void)0)
 #endif
 
-static void socket_set_io_timeouts(int socket, int timeout_us)
+static void socket_set_timeouts(int socket, int send_timeout_us,
+	int receive_timeout_us)
 {
 	sceNetSetsockopt(socket, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO,
-		&timeout_us, sizeof(timeout_us));
+		&send_timeout_us, sizeof(send_timeout_us));
 	sceNetSetsockopt(socket, SCE_NET_SOL_SOCKET, SCE_NET_SO_RCVTIMEO,
-		&timeout_us, sizeof(timeout_us));
+		&receive_timeout_us, sizeof(receive_timeout_us));
 }
 
-static void socket_set_send_timeout(int socket, int timeout_us)
+static void socket_set_nonblocking(int socket, int enabled)
 {
-	sceNetSetsockopt(socket, SCE_NET_SOL_SOCKET, SCE_NET_SO_SNDTIMEO,
-		&timeout_us, sizeof(timeout_us));
+	sceNetSetsockopt(socket, SCE_NET_SOL_SOCKET, SCE_NET_SO_NBIO,
+		&enabled, sizeof(enabled));
 }
 
 static void socket_set_graceful_close(int socket)
@@ -248,7 +261,8 @@ static int client_prepare_passive_data_connection(ftpvita_client_info_t *client,
 		0);
 	if (client->data_sockfd < 0)
 		return client->data_sockfd;
-	socket_set_io_timeouts(client->data_sockfd, DATA_SOCKET_TIMEOUT_US);
+	socket_set_timeouts(client->data_sockfd, DATA_SOCKET_TIMEOUT_US,
+		DATA_SOCKET_TIMEOUT_US);
 
 	DEBUG("PASV data socket fd: %d\n", client->data_sockfd);
 
@@ -382,7 +396,8 @@ static int client_prepare_active_data_connection(ftpvita_client_info_t *client,
 		0);
 	if (client->data_sockfd < 0)
 		return client->data_sockfd;
-	socket_set_io_timeouts(client->data_sockfd, DATA_SOCKET_TIMEOUT_US);
+	socket_set_timeouts(client->data_sockfd, DATA_SOCKET_TIMEOUT_US,
+		DATA_SOCKET_TIMEOUT_US);
 
 	client->data_sockaddr = (SceNetSockaddrIn){0};
 	client->data_sockaddr.sin_family = SCE_NET_AF_INET;
@@ -458,11 +473,35 @@ static void cmd_EPRT_func(ftpvita_client_info_t *client)
 	client_send_ctrl_msg(client, "200 EPRT command successful." FTPVITA_EOL);
 }
 
+/* The client may never connect, or be gone already: nothing says that
+ * SCE_NET_SO_RCVTIMEO ends sceNetAccept, so do not let it wait. */
+static int client_accept_data_connection(ftpvita_client_info_t *client)
+{
+	unsigned int addrlen;
+	int waited_us = 0;
+	int ret;
+
+	socket_set_nonblocking(client->data_sockfd, 1);
+	while (1) {
+		addrlen = sizeof(client->pasv_sockaddr);
+		ret = sceNetAccept(client->data_sockfd,
+			(SceNetSockaddr *)&client->pasv_sockaddr,
+			&addrlen);
+		if (ret != (int)SCE_NET_ERROR_EAGAIN || server_stopping ||
+			waited_us >= DATA_SOCKET_TIMEOUT_US)
+			break;
+		sceKernelDelayThread(DATA_ACCEPT_POLL_US);
+		waited_us += DATA_ACCEPT_POLL_US;
+	}
+	/* The new socket may take it over from the one that listens. */
+	if (ret >= 0)
+		socket_set_nonblocking(ret, 0);
+	return ret;
+}
+
 static int client_open_data_connection(ftpvita_client_info_t *client)
 {
 	int ret;
-
-	unsigned int addrlen;
 
 	if (client->data_con_type == FTP_DATA_CONNECTION_ACTIVE) {
 		/* Connect to the client using the data socket */
@@ -476,13 +515,11 @@ static int client_open_data_connection(ftpvita_client_info_t *client)
 		return ret;
 	} else if (client->data_con_type == FTP_DATA_CONNECTION_PASSIVE) {
 		/* Listen to the client using the data socket */
-		addrlen = sizeof(client->pasv_sockaddr);
-		client->pasv_sockfd = sceNetAccept(client->data_sockfd,
-			(SceNetSockaddr *)&client->pasv_sockaddr,
-			&addrlen);
+		client->pasv_sockfd = client_accept_data_connection(client);
 		DEBUG("PASV client fd: 0x%08X\n", client->pasv_sockfd);
 		if (client->pasv_sockfd >= 0) {
-			socket_set_io_timeouts(client->pasv_sockfd, DATA_SOCKET_TIMEOUT_US);
+			socket_set_timeouts(client->pasv_sockfd,
+				DATA_SOCKET_TIMEOUT_US, DATA_SOCKET_TIMEOUT_US);
 			socket_set_graceful_close(client->pasv_sockfd);
 		}
 		return client->pasv_sockfd;
@@ -1720,6 +1757,62 @@ static int client_list_delete(ftpvita_client_info_t *client)
 	return client_owns_cleanup;
 }
 
+/* About a second each, never 0. */
+static unsigned int now_seconds(void)
+{
+	return (unsigned int)(sceKernelGetSystemTimeWide() >> 20) | 1;
+}
+
+/* Nothing tells the server that a client has lost its network or its power:
+ * its connection looks like one that has nothing to say. So when all places are
+ * taken, the client that has been silent for the longest has to leave. */
+static int client_list_evict(void)
+{
+	ftpvita_client_info_t *it, *oldest = NULL;
+	unsigned int now = now_seconds();
+	unsigned int silence, longest = CLIENT_EVICT_SECONDS;
+
+	sceKernelLockMutex(client_list_mtx, 1, NULL);
+
+	for (it = client_list; it; it = it->next) {
+		unsigned int since = it->waiting_since;
+
+		if (!since || (int)(now - since) < 0)
+			continue;
+		silence = now - since;
+		if (silence >= longest) {
+			longest = silence;
+			oldest = it;
+		}
+	}
+	/* Its thread only closes the socket once it is out of the list. */
+	if (oldest) {
+		INFO("Client %i was silent: making room.\n", oldest->num);
+		sceNetSocketAbort(oldest->ctrl_sockfd,
+			SCE_NET_SOCKET_ABORT_FLAG_RCV_PRESERVATION);
+	}
+
+	sceKernelUnlockMutex(client_list_mtx, 1);
+	return oldest != NULL;
+}
+
+static int client_list_add_or_evict(ftpvita_client_info_t *client)
+{
+	int waited_ms;
+
+	if (client_list_add(client))
+		return 1;
+	if (!client_list_evict())
+		return 0;
+	for (waited_ms = 0; waited_ms < CLIENT_EVICT_WAIT_MS && !server_stopping;
+		waited_ms += 10) {
+		sceKernelDelayThread(10 * 1000);
+		if (client_list_add(client))
+			return 1;
+	}
+	return 0;
+}
+
 static void client_list_thread_end()
 {
 	ftpvita_client_info_t *clients, *it, *next;
@@ -1872,8 +1965,10 @@ static int client_thread(SceSize args, void *argp)
 		goto cleanup;
 
 	while (1) {
+		client->waiting_since = now_seconds();
 		client->n_recv = sceNetRecv(client->ctrl_sockfd, recv_chunk,
 			sizeof(recv_chunk), 0);
+		client->waiting_since = 0;
 		if (client->n_recv > 0) {
 			DEBUG("Received %i bytes from client number %i:\n",
 				client->n_recv, client->num);
@@ -1886,8 +1981,13 @@ static int client_thread(SceSize args, void *argp)
 			INFO("Connection closed by the client %i.\n", client->num);
 			break;
 		} else if (client->n_recv == (int)SCE_NET_ERROR_EINTR) {
-			/* Socket aborted (ftpvita_fini() called) */
+			/* Socket aborted (ftpvita_fini(), or its place was needed) */
 			INFO("Client %i socket aborted.\n", client->num);
+			break;
+		} else if (client->n_recv == (int)SCE_NET_ERROR_EAGAIN) {
+			INFO("Client %i was silent for too long.\n", client->num);
+			client_send_ctrl_msg(client,
+				"421 No command for too long." FTPVITA_EOL);
 			break;
 		} else {
 			/* Other errors */
@@ -1984,8 +2084,9 @@ static int server_thread(SceSize args, void *argp)
 		client_sockfd = sceNetAccept(server_sockfd, (SceNetSockaddr *)&clientaddr, &addrlen);
 		if (client_sockfd >= 0) {
 			DEBUG("New connection, client fd: 0x%08X\n", client_sockfd);
-			socket_set_send_timeout(client_sockfd,
-				CONTROL_SOCKET_SEND_TIMEOUT_US);
+			socket_set_timeouts(client_sockfd,
+				CONTROL_SOCKET_SEND_TIMEOUT_US,
+				CONTROL_SOCKET_IDLE_TIMEOUT_US);
 
 			/* Get the client's IP address */
 			char remote_ip[16];
@@ -2025,12 +2126,13 @@ static int server_thread(SceSize args, void *argp)
 			client->epsv_all = 0;
 			client->listed = 0;
 			client->cleanup_by_server = 0;
+			client->waiting_since = 0;
 			client->next = NULL;
 			client->prev = NULL;
 			memcpy(&client->addr, &clientaddr, sizeof(client->addr));
 
 			/* Add the new client to the client list */
-			if (!client_list_add(client)) {
+			if (!client_list_add_or_evict(client)) {
 				ftpvita_send_all(sceNetSend, client_sockfd,
 					"421 Too many FTP clients." FTPVITA_EOL,
 					(unsigned int)strlen(

@@ -118,6 +118,12 @@ separators, `.` components, and `..` components clamped at the device root all
 share one conflict identity. Case mapping uses a fixed one-to-one Unicode table
 rather than the host process locale.
 
+Up to eight clients can be connected. A client that loses its network cannot tell
+the server, so when all eight places are taken, the one that has sent no command
+for the longest time has to leave, if that is at least 10 seconds. A client that
+sends no command for 5 minutes is disconnected as well. A running transfer does
+not count as silence.
+
 FTP has no standard mechanism for advertising this active-transfer limit.
 Configure FileZilla's simultaneous-transfer, simultaneous-upload, and per-site
 connection limits to four when using the full pool capacity. A temporary `450`

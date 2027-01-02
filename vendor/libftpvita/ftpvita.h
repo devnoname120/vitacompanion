@@ -75,6 +75,8 @@ typedef struct ftpvita_client_info {
 	struct ftpvita_client_info *prev;
 	int listed;
 	int cleanup_by_server;
+	/* When it began to wait for a command, 0 while it runs one */
+	volatile unsigned int waiting_since;
 	/* Offset for transfer resume */
 	unsigned int restore_point;
 	TransferType transfer_type;

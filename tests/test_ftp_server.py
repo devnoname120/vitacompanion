@@ -21,6 +21,7 @@ HARNESS = r"""
 #define FTP_DEFAULT_PATH "/"
 #define THREAD_STACK_SIZE (16 * 1024)
 #define CONTROL_SOCKET_SEND_TIMEOUT_US 0
+#define CONTROL_SOCKET_IDLE_TIMEOUT_US 0
 #define SCE_NET_AF_INET 0
 #define SCE_NET_SOCK_STREAM 0
 #define SCE_NET_INADDR_ANY 0
@@ -142,11 +143,11 @@ static const char *sceNetInetNtop(int family, const void *from, char *to,
     to[0] = '\0';
     return to;
 }
-static void socket_set_send_timeout(int s, int timeout)
+static void socket_set_timeouts(int s, int send, int receive)
 {
-    (void)s; (void)timeout;
+    (void)s; (void)send; (void)receive;
 }
-static int client_list_add(ftpvita_client_info_t *client)
+static int client_list_add_or_evict(ftpvita_client_info_t *client)
 {
     (void)client;
     return !list_full;
