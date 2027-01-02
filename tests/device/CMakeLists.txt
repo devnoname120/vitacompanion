@@ -17,9 +17,13 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -Wl,-q -Wall -Wextra -O2 -fno-pic -fno-PIC -std=gnu99")
 
 # One module per test, so that the name of the file says what it does.
-foreach(test fault freeze stuck alarm)
+foreach(test fault freeze stuck alarm block latency)
   string(TOUPPER "${test}" TEST_NAME)
-  add_executable(vctest_${test} kernel.c)
+  if(test MATCHES "^(block|latency)$")
+    add_executable(vctest_${test} storage.c)
+  else()
+    add_executable(vctest_${test} kernel.c)
+  endif()
   target_compile_definitions(vctest_${test} PRIVATE
     __VITA_KERNEL__ TEST_${TEST_NAME})
   target_compile_options(vctest_${test} PRIVATE -mgeneral-regs-only)
@@ -30,6 +34,7 @@ foreach(test fault freeze stuck alarm)
     SceSysclibForDriver_stub
     SceSysconForDriver_stub
     SceThreadmgrForDriver_stub
+    taihenForKernel_stub
     gcc)
   set_target_properties(vctest_${test} PROPERTIES LINK_FLAGS "-nostdlib")
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vctest_${test}.yml"

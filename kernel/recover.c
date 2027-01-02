@@ -10,11 +10,16 @@
  * cutting the power. So one thread per CPU counts, and the threads and a timer
  * interrupt check that all four still do. SceAppMgr turns the console off when
  * SceShell is gone: it is made to restart it instead.
+ *
+ * Stuck storage. The CPUs are fine then, but whatever opens a file waits for
+ * good: apps, FTP, and also the menu that turns the console off. So another
+ * thread opens a folder of each volume again and again, and counts as well.
  */
 #include "recover.h"
 
 #include "syscon.h"
 
+#include <psp2kern/io/dirent.h>
 #include <psp2kern/io/fcntl.h>
 #include <psp2kern/kernel/debug.h>
 #include <psp2kern/kernel/dipsw.h>
@@ -68,9 +73,15 @@ int ksceKernelUnregisterSysEventHandler(SceUID handler);
 #define ALARM_HALF_SECONDS 60
 
 #define CPUS 4
+#define STORAGE CPUS /* the counter after those of the CPUs */
+#define COUNTERS (CPUS + 1)
 #define CHECK_PERIOD_US (10 * 1000 * 1000)
 #define CHECKS_BEFORE_RESET 6 /* 60 s */
 #define CHECKS_BEFORE_PANIC 9 /* if the reset did not work */
+
+/* Above any app, so that a busy one cannot make the storage look stuck. */
+#define STORAGE_PRIORITY 0x30
+#define STORAGE_STACK_SIZE 0x4000
 
 #define FEATURES (VITACOMPANION_RECOVER_FREEZE | VITACOMPANION_RECOVER_CRASH)
 
@@ -78,8 +89,8 @@ typedef struct
 {
     uint64_t checked_us;
     unsigned int session;
-    uint32_t beats[CPUS];
-    unsigned int missed[CPUS];
+    uint32_t beats[COUNTERS];
+    unsigned int missed[COUNTERS];
 } observer;
 
 static volatile unsigned int active;
@@ -95,12 +106,13 @@ static SceUID stop_flag = -1;
 static SceUID event_handler = -1;
 static SceUID alarm_thread_id = -1;
 static SceUID watch_thread_ids[CPUS] = {-1, -1, -1, -1};
+static SceUID storage_thread_id = -1;
 static SceUID shell_hook = -1;
 static SceUID factor_hook = -1;
 static tai_hook_ref_t shell_reference;
 static tai_hook_ref_t factor_reference;
 
-static volatile uint32_t beats[CPUS];
+static volatile uint32_t beats[COUNTERS];
 static observer observers[CPUS + 1]; /* the last one is the timer's */
 static int timer_running;
 static SceRtcTick restored_alarm;
@@ -257,11 +269,11 @@ static void restart_or_panic(unsigned int missed)
 }
 
 /* Also runs in an interrupt. */
-static void check_cpus(observer *own)
+static void check_counters(observer *own)
 {
     uint64_t now = (uint64_t)ksceKernelGetSystemTimeWide();
     unsigned int most = 0;
-    int cpu;
+    int i;
 
     if (suspending || own->session != session || !own->checked_us)
     {
@@ -275,17 +287,22 @@ static void check_cpus(observer *own)
         return;
     own->checked_us = now;
 
-    for (cpu = 0; cpu < CPUS; ++cpu)
-    {
-        uint32_t count = beats[cpu];
+    /* The battery cannot be asked in an interrupt, and the threads still run
+     * when only the storage is stuck. */
+    if (own == &observers[CPUS] || battery_is_low())
+        own->beats[STORAGE] = beats[STORAGE] - 1;
 
-        if (count != own->beats[cpu])
-            own->missed[cpu] = 0;
+    for (i = 0; i < COUNTERS; ++i)
+    {
+        uint32_t count = beats[i];
+
+        if (count != own->beats[i])
+            own->missed[i] = 0;
         else
-            ++own->missed[cpu];
-        own->beats[cpu] = count;
-        if (own->missed[cpu] > most)
-            most = own->missed[cpu];
+            ++own->missed[i];
+        own->beats[i] = count;
+        if (own->missed[i] > most)
+            most = own->missed[i];
     }
     restart_or_panic(most);
 }
@@ -309,7 +326,7 @@ static SceUInt32 timer_handler(void *argument)
             !set_if(&timer_running, 0, 1))
             return 0;
     }
-    check_cpus(&observers[CPUS]);
+    check_counters(&observers[CPUS]);
     return CHECK_PERIOD_US;
 }
 
@@ -330,7 +347,31 @@ static int watch_thread(SceSize size, void *argument)
     while (active & VITACOMPANION_RECOVER_CRASH)
     {
         ++beats[cpu];
-        check_cpus(&observers[cpu]);
+        check_counters(&observers[cpu]);
+        wait_for(stop_flag, SCE_EVENT_WAITOR, CHECK_PERIOD_US);
+    }
+    return 0;
+}
+
+/* An operation that is stuck keeps the lock of its volume, which opening a
+ * folder takes as well. An error is an answer: there may be no memory card. */
+static int storage_thread(SceSize size, void *argument)
+{
+    static const char *const folders[] = {"ux0:/", "ur0:/"};
+    unsigned int i;
+
+    (void)size;
+    (void)argument;
+    while (active & VITACOMPANION_RECOVER_CRASH)
+    {
+        for (i = 0; i < sizeof(folders) / sizeof(folders[0]); ++i)
+        {
+            SceUID folder = ksceIoDopen(folders[i]);
+
+            if (folder >= 0)
+                ksceIoDclose(folder);
+        }
+        ++beats[STORAGE];
         wait_for(stop_flag, SCE_EVENT_WAITOR, CHECK_PERIOD_US);
     }
     return 0;
@@ -389,11 +430,12 @@ static void end_thread(SceUID *thread)
 }
 
 static int start_thread(SceUID *thread, const char *name,
-    int (*entry)(SceSize, void *), int cpu_mask, int argument)
+    int (*entry)(SceSize, void *), int priority, SceSize stack_size,
+    int cpu_mask, int argument)
 {
     int result;
 
-    *thread = ksceKernelCreateThread(name, entry, PRIORITY, STACK_SIZE, 0,
+    *thread = ksceKernelCreateThread(name, entry, priority, stack_size, 0,
         cpu_mask, NULL);
     if (*thread < 0)
         return *thread;
@@ -449,7 +491,7 @@ static int start_alarm(void)
         return result;
     active |= VITACOMPANION_RECOVER_FREEZE;
     result = start_thread(&alarm_thread_id, "vitacompanion_alarm",
-        alarm_thread, 0, 0);
+        alarm_thread, PRIORITY, STACK_SIZE, 0, 0);
     if (result < 0)
         active &= ~(unsigned int)VITACOMPANION_RECOVER_FREEZE;
     return result;
@@ -464,6 +506,7 @@ static void stop_watch(void)
         ksceKernelSetEventFlag(stop_flag, 1);
     for (cpu = 0; cpu < CPUS; ++cpu)
         end_thread(&watch_thread_ids[cpu]);
+    end_thread(&storage_thread_id);
     if (shell_hook >= 0)
         taiHookReleaseForKernel(shell_hook, shell_reference);
     shell_hook = -1;
@@ -491,7 +534,10 @@ static int start_watch(void)
     active |= VITACOMPANION_RECOVER_CRASH;
     for (cpu = 0; cpu < CPUS && result >= 0; ++cpu)
         result = start_thread(&watch_thread_ids[cpu], "vitacompanion_watch",
-            watch_thread, 0x10000 << cpu, cpu);
+            watch_thread, PRIORITY, STACK_SIZE, 0x10000 << cpu, cpu);
+    if (result >= 0)
+        result = start_thread(&storage_thread_id, "vitacompanion_storage",
+            storage_thread, STORAGE_PRIORITY, STORAGE_STACK_SIZE, 0, 0);
     if (result < 0)
         stop_watch();
     return result;
@@ -562,6 +608,8 @@ int vitacompanion_recover_state(void)
         state |= VITACOMPANION_RECOVER_ALARM_FAILED;
     if (timer_failed)
         state |= VITACOMPANION_RECOVER_TIMER_FAILED;
+    if (storage_thread_id >= 0)
+        state |= VITACOMPANION_RECOVER_STORAGE;
     if (battery_is_low())
         state |= VITACOMPANION_RECOVER_LOW_BATTERY;
     return (int)state;

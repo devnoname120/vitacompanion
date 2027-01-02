@@ -259,7 +259,7 @@ listed in [docs/auto-power-on.md](docs/auto-power-on.md#results).
 
 | Command | Effect |
 | ------- | ------ |
-| `config restart_on_crash on` | restart after a total freeze, stuck threads or a crash of SceShell, on battery too |
+| `config restart_on_crash on` | restart after a total freeze, stuck threads, stuck storage, or a crash of SceShell or the GPU, on battery too |
 | `config restart_on_crash off` | as if VitaCompanion were not there (the default) |
 | `config restart_on_crash` | what would happen right now |
 | `syscon check` | compare the settings of Syscon with the expected ones. Changes nothing |
@@ -276,6 +276,10 @@ starts in a row it pauses until the console has been on for 5 minutes. `reboot` 
 not count as one, and starts the count again. A console
 that you turn off on battery stays off, and so does one that crashes with less
 than 20% of battery and no charger.
+
+Storage counts as stuck when opening a folder of `ux0:` or `ur0:` takes more than a
+minute. Anything else that needs a file is stuck then as well, which can include
+turning off the console from its menu. A game that hangs or crashes by itself does not restart the console.
 
 `syscon enable` writes to the flash of Syscon, the chip that handles power, and
 stays even without VitaCompanion. It refuses if the settings are not the expected

@@ -201,6 +201,14 @@ static void report(char *out)
     else
         append(out, "the console restarts\n");
 
+    append(out, "Stuck storage: ");
+    if (!(state & VITACOMPANION_RECOVER_STORAGE))
+        append(out, "the console stays stuck\n");
+    else if (state & VITACOMPANION_RECOVER_LOW_BATTERY)
+        append(out, "the console stays stuck, the battery is below 20%\n");
+    else
+        append(out, "the console restarts\n");
+
     append(out, "SceShell crash: ");
     if (state & VITACOMPANION_RECOVER_RETAIL_CP)
         append(out, "left to retail-cp\n");

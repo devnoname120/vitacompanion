@@ -27,6 +27,7 @@ needs power, by nature.
 | Kernel exception or panic | should reboot by itself, see below | same, or one of the next two rows | same |
 | Total freeze (no Syscon traffic) | off after 20 s | then on (part B) | then on (part A) |
 | Threads stuck, interrupts alive | stuck forever | reboots (part C) | same |
+| Storage stuck, threads fine | stuck forever | reboots (part C) | same |
 | Unrecoverable GPU crash | message, then off | reboots (part C) | same |
 | Shell crash or hang (30 s) | off | reboots (part C) | same |
 | Battery ran out | off, stays off | cannot | on once charged a little (part A) |
@@ -183,6 +184,18 @@ The order of the last two comes from real runs of `retail-cp` on a PCH-2000: the
 raw command came back about 25 times out of 25. `ksceSysconSetPowerMode` can hang
 for good if ScePower is already shutting down, and a kernel crash may not reboot.
 
+**Storage stuck.** On 2027-01-02 a console stopped answering while a game was
+running: every FTP transfer and the save of `reboot` waited for good, the game's
+own logs had stopped, and turning it off from the menu froze the screen. The CPUs
+were fine, so nothing noticed. What blocked the storage is not known.
+
+A fifth counter, of a thread that opens `ux0:/` and then `ur0:/` every 10 s, goes
+through the same checks. Every operation of exFAT takes the lock of its volume, so
+opening a folder waits for one that is stuck. It reads rather than writes: a write
+would wear the flash, and the reset could come in the middle of it. An error does
+not count, as there may be no memory card. With a low battery the console is left
+as it is.
+
 The checks are paused from the start of a suspend until the console is back. A
 timer that missed hours catches up with many calls in a row, so calls that are
 too close together do not count.
@@ -247,6 +260,8 @@ and enso_ex, without `retail-cp`. The times start at the crash, and include abou
 | C1 | on battery: back after 85 s, factor `0x04` |
 | C2 | on battery: back after 24 s, factor `0x04` |
 | C3 | on battery: the GPU crash screen and its dump, which took over a minute, then a restart, factor `0x04` |
+| C6 | on 2027-01-02, on a charger: reset 66 s after the block began, back 23 s later, factor `0x04`. With the setting off, FTP hung until the block ended. `reboot` during the block: back after 45 s |
+| C7 | the slowest time to open `ux0:/` was 4.4 s, with three large transfers and many small files at once, and 0.2 s without them. `ur0:/` took 0.2 s at most. A complete installation was not tried |
 | T1, T2, T4 | with the wall charger and the hub: turns on when plugged in, and again after a shutdown while plugged in |
 | T3 | asleep for 4 minutes on the hub with the `standby` command, and woken up with the power button: no restart |
 | B6 | on battery, with the power button and `nosleep=always`: off the network about 30 s later, and resumed when woken up. Not tried with an alarm of the system |
@@ -266,7 +281,7 @@ cmake -S tests/device -B build/device && cmake --build build/device
 ```
 
 ```bash
-for t in fault freeze stuck alarm; do curl -q -T build/device/vctest_$t.skprx ftp://IP_TO_VITA:1337/ux0:/data/; done
+for t in fault freeze stuck alarm block latency; do curl -q -T build/device/vctest_$t.skprx ftp://IP_TO_VITA:1337/ux0:/data/; done
 ```
 
 ```bash
@@ -280,6 +295,8 @@ curl -q -T build/device/vctest_shell.suprx ftp://IP_TO_VITA:1337/ux0:/data/
 | stuck | `kmod load ux0:data/vctest_stuck.skprx` | top-priority threads that never end, interrupts on |
 | shell | `umod load ux0:data/vctest_shell.suprx` | SceShell crashes |
 | GPU | `promote ux0:data/vctest_gpu`, then `launch VCTG00001` | the GPU crashes |
+| block | 1 MiB of anything as `ux0:data/vctest_block.bin`, then `kmod load ux0:data/vctest_block.skprx` | no access to the memory card ends, for 100 s |
+| latency | `kmod load ux0:data/vctest_latency.skprx` | nothing: the slowest time to open the folders is in `ux0:data/vctest_latency.txt` |
 | alarm | `kmod load ux0:data/vctest_alarm.skprx` | nothing: the next shutdown sets the alarm 60 s ahead |
 
 The GPU test is an app that needs its own build of vitaGL, see
@@ -358,6 +375,9 @@ With `config restart_on_crash on`.
 | C4 | 2 h of a heavy game, a large FTP transfer, 20 suspends, one of them overnight | no false trigger |
 | C5 | S2 again, if the console stayed stopped there | restarts after about 30 s if all CPUs stopped, and 60 to 80 s otherwise |
 
+| C6 | `block`. Once with `config restart_on_crash off` to compare | restarts after 60 to 80 s. Without: FTP hangs for 100 s |
+| C7 | `latency`, then large transfers and an installation | far below 60 s |
+
 ### T. On the bottom USB port
 
 | # | Do | Expect |
@@ -406,6 +426,7 @@ With `config restart_on_crash on`.
 | A timer runs in an interrupt, and again after the delay that it returns | `sys/internal/kernel/src/threadmgr/timer.c`, `timerIntrHandler` |
 | The steps of a suspend, a shutdown and a restart | `sys/internal/driver/src/power/power_switch.c`, `powerSwitchTransition` |
 | A kernel crash stopped a console for good, the raw reset did not fail | `retail-cp/crash.c`, `words.c` and `power.c` in `vita-devkit-tools`: real runs on a PCH-2000, 3.65, in development mode |
+| One lock per exFAT volume, also for opening a folder | `sys/internal/kernel/src/exfatfs/vfs_exfatfs.c`, `_lock_drive_information` |
 | GPU and shell crashes end in power-off | `sys/internal/kernel/src/appmgr/appmgr_aborthandler.c`, `appmgr_process.c` |
 
 How sure each part is:

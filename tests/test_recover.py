@@ -64,6 +64,8 @@ FAKE_KERNEL = r"""
     void ksceKernelPanic(const SceKernelDebugInfo *info, const void *lr);
     int ksceKernelCheckDipsw(unsigned int bit);
     int ksceIoSync(const char *device, unsigned int unknown);
+    SceUID ksceIoDopen(const char *name);
+    int ksceIoDclose(SceUID id);
     int ksceSysconGetHardwareInfo(void);
     int kscePowerRequestColdReset(void);
     int kscePowerIsPowerOnline(void);
@@ -79,6 +81,7 @@ FAKE_KERNEL = r"""
 KERNEL_HEADERS = {
     "fake.h": FAKE_KERNEL,
     **{name: '#include "fake.h"\n' for name in (
+        "psp2kern/io/dirent.h",
         "psp2kern/io/fcntl.h",
         "psp2kern/kernel/debug.h",
         "psp2kern/kernel/dipsw.h",
@@ -208,6 +211,16 @@ KERNEL_MAIN = f"""
     { return bit == 0x9F && development_mode; }
     int ksceIoSync(const char *device, unsigned int unknown)
     { (void)device; (void)unknown; ++syncs; return 0; }
+    static char opened[64];
+    static int open_folders, open_result = 7;
+    SceUID ksceIoDopen(const char *name)
+    {
+        strcat(opened, name);
+        open_folders += open_result >= 0;
+        return open_result;
+    }
+    int ksceIoDclose(SceUID id)
+    { open_folders -= id == open_result; return 0; }
     int ksceSysconGetHardwareInfo(void) { return board; }
     int kscePowerRequestColdReset(void) { ++cold_requests; return 0; }
     int taiGetModuleInfoForKernel(SceUID pid, const char *name,
@@ -340,7 +353,8 @@ USER_MAIN = r"""
             return set_result;
         state |= flags;
         if (flags & VITACOMPANION_RECOVER_CRASH)
-            state |= VITACOMPANION_RECOVER_SHELL;
+            state |= VITACOMPANION_RECOVER_SHELL |
+                VITACOMPANION_RECOVER_STORAGE;
         return set_result < 0 && last_set ? set_result : 0;
     }
     int vitaCompanionKernelSysconRead(int item, unsigned int offset,
@@ -567,7 +581,7 @@ class RecoverKernelTests(unittest.TestCase):
                 int cpu;
 
                 CHECK(vitacompanion_recover_set(2) == 0);
-                CHECK(threads == 4 && running == 4 && hooks == 1);
+                CHECK(threads == 5 && running == 5 && hooks == 1);
 
                 /* Hours without a problem. */
                 timer_rounds(5000, 0);
@@ -653,6 +667,89 @@ class RecoverKernelTests(unittest.TestCase):
             }
         """)
 
+    def test_stuck_storage_resets_the_console(self):
+        run_kernel(r"""
+            /* The four threads find the time for it, and the storage not. */
+            static void stuck(int count)
+            {
+                int cpu;
+
+                while (count-- > 0)
+                {
+                    now_us += 10 * SECOND;
+                    for (cpu = 0; cpu < CPUS; ++cpu)
+                        ++beats[cpu];
+                    check_counters(&observers[0]);
+                    timer_handler(NULL);
+                }
+            }
+
+            int main(void)
+            {
+                int i;
+
+                CHECK(vitacompanion_recover_set(2) == 0);
+                CHECK(vitacompanion_recover_state() &
+                    VITACOMPANION_RECOVER_STORAGE);
+
+                /* Both volumes, and nothing stays open. */
+                rounds = 1;
+                stop_feature = VITACOMPANION_RECOVER_CRASH;
+                storage_thread(0, NULL);
+                CHECK(!strcmp(opened, "ux0:/ur0:/") && !open_folders);
+                CHECK(beats[STORAGE] == 1);
+                /* No memory card: that is an answer. */
+                active = VITACOMPANION_RECOVER_CRASH;
+                open_result = -1;
+                rounds = 3;
+                storage_thread(0, NULL);
+                CHECK(beats[STORAGE] == 4 && !open_folders);
+                active = VITACOMPANION_RECOVER_CRASH;
+
+                for (i = 0; i < 100; ++i)
+                {
+                    ++beats[STORAGE];
+                    stuck(5);
+                }
+                stuck(1);
+                CHECK(!resets);
+                stuck(1);
+                CHECK(resets == 1 && !panics);
+                stuck(3);
+                CHECK(resets == 4 && panics == 1);
+
+                /* Left alone with a low battery, and a minute again after. */
+                ++beats[STORAGE];
+                stuck(1);
+                resets = panics = 0;
+                percent = 10;
+                stuck(50);
+                CHECK(!resets && !panics);
+                online = 1;
+                stuck(5);
+                CHECK(!resets);
+                stuck(1);
+                CHECK(resets == 1 && !panics);
+
+                /* Not while the console goes to sleep. */
+                ++beats[STORAGE];
+                stuck(1);
+                resets = 0;
+                event(0, 0x20F, NULL, NULL);
+                stuck(20);
+                event(1, 0x100000, NULL, NULL);
+                stuck(6);
+                CHECK(!resets);
+                stuck(1);
+                CHECK(resets == 1);
+
+                CHECK(vitacompanion_recover_set(0) == 0 && !threads);
+                CHECK(!(vitacompanion_recover_state() &
+                    VITACOMPANION_RECOVER_STORAGE));
+                return 0;
+            }
+        """)
+
     def test_dead_shell_restarts_the_console(self):
         run_kernel(r"""
             int main(void)
@@ -674,7 +771,7 @@ class RecoverKernelTests(unittest.TestCase):
                 hooks = 0;
                 retail_cp = 1;
                 CHECK(vitacompanion_recover_set(2) == 0);
-                CHECK(!hooks && threads == 4);
+                CHECK(!hooks && threads == 5);
                 CHECK((vitacompanion_recover_state() & 0x60) == 0x40);
                 return 0;
             }
@@ -728,15 +825,15 @@ class RecoverKernelTests(unittest.TestCase):
                 CHECK(!active && !threads);
                 hook_result = 0;
                 CHECK(vitacompanion_recover_set(3) == 0);
-                CHECK(threads == 5);
-                CHECK(vitacompanion_recover_set(3) == 0 && threads == 5);
+                CHECK(threads == 6);
+                CHECK(vitacompanion_recover_set(3) == 0 && threads == 6);
                 CHECK(vitacompanion_recover_set(0) == 0 && threads == 0);
 
                 /* A PS TV: everything else still works. */
                 board = 0x00703030;
                 CHECK(vitacompanion_recover_set(3) ==
                     VITACOMPANION_RECOVER_ERROR_MODEL);
-                CHECK(active == VITACOMPANION_RECOVER_CRASH && threads == 4);
+                CHECK(active == VITACOMPANION_RECOVER_CRASH && threads == 5);
                 return 0;
             }
         """)
@@ -883,6 +980,7 @@ class RecoverUserTests(unittest.TestCase):
                 CHECK(!strcmp(saved_mode, "on") && last_set == BOTH);
                 CHECK(strstr(out, "Restart after a crash: on\n"));
                 CHECK(strstr(out, "SceShell crash: the console restarts\n"));
+                CHECK(strstr(out, "Stuck storage: the console restarts\n"));
                 CHECK(strstr(out, "see `syscon enable alarm`"));
                 mask_bits = 2;
                 command("on");
@@ -892,10 +990,15 @@ class RecoverUserTests(unittest.TestCase):
                 command("status");
                 CHECK(strstr(out, "Error: the alarm cannot be set"));
 
-                state = 3 | 0x20 | VITACOMPANION_RECOVER_LOW_BATTERY;
+                state = 3 | 0x420 | VITACOMPANION_RECOVER_LOW_BATTERY;
                 command("status");
                 CHECK(strstr(out, "stays off, the battery is below 20%"));
                 CHECK(strstr(out, "SceShell crash: the console turns off\n"));
+                CHECK(strstr(out, "Stuck storage: the console stays stuck, the battery"));
+                /* An older kernel module does not notice it. */
+                state = 3 | 0x20;
+                command("status");
+                CHECK(strstr(out, "Stuck storage: the console stays stuck\n"));
 
                 /* Refused: as it was before. */
                 command("off");

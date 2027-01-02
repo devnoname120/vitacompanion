@@ -103,7 +103,8 @@ int vitaCompanionKernelSysconChange(unsigned int bits, unsigned int values,
 
 /* For vitaCompanionKernelRecoverSet: what stays on. */
 #define VITACOMPANION_RECOVER_FREEZE 1 /* an alarm after a total freeze */
-#define VITACOMPANION_RECOVER_CRASH 2 /* stuck threads and a dead shell */
+/* Stuck threads, stuck storage and a dead shell. */
+#define VITACOMPANION_RECOVER_CRASH 2
 /* The alarm started this session: SceShell must not turn the console off. */
 #define VITACOMPANION_RECOVER_KEEP_ON 4
 /* Only from vitaCompanionKernelRecoverState. */
@@ -113,6 +114,7 @@ int vitaCompanionKernelSysconChange(unsigned int bits, unsigned int values,
 #define VITACOMPANION_RECOVER_ALARM_FAILED 0x80 /* the last alarm */
 #define VITACOMPANION_RECOVER_TIMER_FAILED 0x100
 #define VITACOMPANION_RECOVER_LOW_BATTERY 0x200 /* nothing turns it on */
+#define VITACOMPANION_RECOVER_STORAGE 0x400 /* stuck storage is noticed */
 #define VITACOMPANION_RECOVER_ERROR_ARGUMENT ((int)0x80AA0301)
 #define VITACOMPANION_RECOVER_ERROR_MODEL ((int)0x80AA0302)
 #define VITACOMPANION_RECOVER_ERROR_BUSY ((int)0x80AA0303)
