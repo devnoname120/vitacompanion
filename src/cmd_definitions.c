@@ -6,7 +6,6 @@
 #include "parser.h"
 #include "promote.h"
 #include "reboot.h"
-#include "recover.h"
 #include "screenshot.h"
 #include "record.h"
 #include "settings.h"
@@ -202,7 +201,6 @@ void cmd_reboot(char **arg_list, size_t arg_count, char *res_msg) {
   (void)arg_list;
   (void)arg_count;
 
-  recover_expect_reboot();
   reboot_request();
   strcpy(res_msg, "Rebooting...\n");
 }

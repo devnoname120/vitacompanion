@@ -233,7 +233,6 @@ class CommandFeatureTests(unittest.TestCase):
                 return 0;
             }
             int reboot_request(void) { return 0; }
-            void recover_expect_reboot(void) { }
             static int screenshot_result;
             static int start_result;
             static int stop_result;
@@ -369,6 +368,7 @@ class CommandFeatureTests(unittest.TestCase):
             static int call_index;
             static int create_order;
             static int start_order;
+            static int expect_order;
             static int resolve_order;
             static int shell_order;
             static int delay_order[2];
@@ -400,6 +400,7 @@ class CommandFeatureTests(unittest.TestCase):
                 call_index = 0;
                 create_order = 0;
                 start_order = 0;
+                expect_order = 0;
                 resolve_order = 0;
                 shell_order = 0;
                 delay_order[0] = 0;
@@ -419,6 +420,12 @@ class CommandFeatureTests(unittest.TestCase):
                 delay_us[1] = 0;
                 exit_delete_count = 0;
                 shell_argument = -1;
+            }
+
+            /* Writes a file: it may never return. */
+            void recover_expect_reboot(void)
+            {
+                expect_order = ++call_index;
             }
 
             SceUID sceKernelCreateThread(const char *name,
@@ -503,7 +510,8 @@ class CommandFeatureTests(unittest.TestCase):
                 reset_state();
                 if (reboot_request() != 0 ||
                     create_order != 1 || start_order != 2 ||
-                    resolve_order != 3 || shell_order != 4 ||
+                    expect_order != 3 ||
+                    resolve_order != 4 || shell_order != 5 ||
                     power_event_order != 0 || syscon_order != 0 ||
                     shell_argument != 0 ||
                     watchdog_entry == 0)
@@ -513,9 +521,9 @@ class CommandFeatureTests(unittest.TestCase):
                     delay_count != 2 ||
                     delay_us[0] != WATCHDOG_DELAY_US ||
                     delay_us[1] != WATCHDOG_DELAY_US ||
-                    delay_order[0] != 5 || power_event_order != 6 ||
-                    delay_order[1] != 7 || syscon_order != 8 ||
-                    exit_order != 9 || exit_delete_count != 1)
+                    delay_order[0] != 6 || power_event_order != 7 ||
+                    delay_order[1] != 8 || syscon_order != 9 ||
+                    exit_order != 10 || exit_delete_count != 1)
                     return 2;
 
                 reset_state();
@@ -531,14 +539,15 @@ class CommandFeatureTests(unittest.TestCase):
                 reset_state();
                 shell_result = -4;
                 if (reboot_request() != shell_result ||
-                    shell_order != 4 || power_event_order != 0 ||
+                    shell_order != 5 || power_event_order != 0 ||
                     syscon_order != 0 || watchdog_entry == 0)
                     return 5;
 
                 reset_state();
                 create_result = -5;
                 if (reboot_request() != syscon_result ||
-                    start_order != 0 || resolve_order != 2 ||
+                    start_order != 0 || expect_order != 0 ||
+                    resolve_order != 2 ||
                     shell_order != 3 || delay_order[0] != 4 ||
                     power_event_order != 5 || delay_order[1] != 6 ||
                     syscon_order != 7)
@@ -547,7 +556,8 @@ class CommandFeatureTests(unittest.TestCase):
                 reset_state();
                 start_result = -6;
                 if (reboot_request() != syscon_result ||
-                    delete_count != 1 || resolve_order != 3 ||
+                    delete_count != 1 || expect_order != 0 ||
+                    resolve_order != 3 ||
                     shell_order != 4 || delay_order[0] != 5 ||
                     power_event_order != 6 || delay_order[1] != 7 ||
                     syscon_order != 8)

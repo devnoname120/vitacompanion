@@ -1,5 +1,7 @@
 #include "reboot.h"
 
+#include "recover.h"
+
 #include <psp2/kernel/threadmgr.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -56,6 +58,11 @@ int reboot_request(void)
     int result;
 
     watchdog_result = arm_reboot_watchdog();
+
+    /* It writes to ur0:, which never ends when the storage is stuck. So only
+     * with the watchdog there to restart the console anyway. */
+    if (watchdog_result >= 0)
+        recover_expect_reboot();
 
     // VitaSDK does not expose the private Shell reboot export.
     result = taiGetModuleExportFunc("SceShellSvc", SHELL_UTIL_LIBRARY_NID,
