@@ -17,6 +17,7 @@ FAKE_KERNEL = r"""
     #pragma once
     #include <stddef.h>
     #include <stdint.h>
+    #include <stdlib.h>
 
     typedef int SceUID;
     typedef unsigned int SceSize;
@@ -32,14 +33,27 @@ FAKE_KERNEL = r"""
     typedef uintptr_t tai_hook_ref_t;
     typedef struct { size_t size; } tai_module_info_t;
     typedef int (*SceSysEventHandler)(int, int, void *, void *);
+    typedef int64_t SceOff;
+    typedef struct SceVfsVnode SceVfsVnode;
+    typedef struct SceVfsFile SceVfsFile;
 
     #define KERNEL_PID 0x10005
     #define SCE_EVENT_WAITOR 1
     #define SCE_EVENT_WAITCLEAR 2
     #define SCE_EVENT_WAITMULTIPLE 0x1000
-    #define TAI_CONTINUE(type, reference) ((type)fake_continue(reference))
+    /* With the names of the real one: an argument must not use them. */
+    #define TAI_CONTINUE(type, hook, ...) ({ \
+        uintptr_t cur, next = 0xBAD; \
+        cur = (uintptr_t)(hook); \
+        (void)next; \
+        (type)fake_continue(cur); \
+    })
 
     int fake_continue(tai_hook_ref_t reference);
+    int ksceVopPread(SceVfsVnode *device, SceVfsFile *file, void *data,
+        SceSize size, SceOff offset, SceSize *done);
+    int ksceVopPwrite(SceVfsVnode *device, SceVfsFile *file, const void *data,
+        SceSize size, SceOff offset, SceSize *done);
     int ksceRtcGetCurrentTick(SceRtcTick *tick);
     int ksceKernelLockMutex(SceUID id, int count, SceUInt *timeout);
     int ksceKernelUnlockMutex(SceUID id, int count);
@@ -64,7 +78,10 @@ FAKE_KERNEL = r"""
     void ksceKernelPanic(const SceKernelDebugInfo *info, const void *lr);
     int ksceKernelCheckDipsw(unsigned int bit);
     int ksceIoSync(const char *device, unsigned int unknown);
+    typedef struct { int d; } SceIoDirent;
     SceUID ksceIoDopen(const char *name);
+    int ksceIoDread(SceUID id, SceIoDirent *entry);
+    int ksceKernelGetThreadId(void);
     int ksceIoDclose(SceUID id);
     int ksceSysconGetHardwareInfo(void);
     int kscePowerRequestColdReset(void);
@@ -91,6 +108,7 @@ KERNEL_HEADERS = {
         "psp2kern/kernel/threadmgr.h",
         "psp2kern/kernel/threadmgr/event_flags.h",
         "psp2kern/power.h",
+        "psp2kern/vfs.h",
         "taihen.h",
     )},
 }
@@ -120,6 +138,7 @@ KERNEL_MAIN = f"""
     static int threads, running, locked, continued;
     static unsigned int factor;
     static int hooks, released;
+    static int storage_hooks, storage_hook_result, io_result, direct;
     static const void *shell_function, *factor_function;
     static SceSysEventHandler event;
     static SceUInt32 (*timer)(void *);
@@ -131,7 +150,25 @@ KERNEL_MAIN = f"""
     int fake_continue(tai_hook_ref_t reference)
     {
         ++continued;
-        return reference == 2 ? (int)factor : 0;
+        if (!reference || reference > 4)
+            abort(); /* the kernel would crash */
+        return reference == 2 ? (int)factor : reference > 2 ? io_result : 0;
+    }
+    int ksceVopPread(SceVfsVnode *device, SceVfsFile *file, void *data,
+        SceSize size, SceOff offset, SceSize *done)
+    {
+        (void)device; (void)file; (void)data; (void)size; (void)offset;
+        (void)done;
+        ++direct;
+        return io_result;
+    }
+    int ksceVopPwrite(SceVfsVnode *device, SceVfsFile *file, const void *data,
+        SceSize size, SceOff offset, SceSize *done)
+    {
+        (void)device; (void)file; (void)data; (void)size; (void)offset;
+        (void)done;
+        ++direct;
+        return io_result;
     }
     int ksceRtcGetAlarmTick(SceRtcTick *tick, int *mode)
     {
@@ -213,11 +250,36 @@ KERNEL_MAIN = f"""
     { (void)device; (void)unknown; ++syncs; return 0; }
     static char opened[64];
     static int open_folders, open_result = 7;
+    /* The devices of ux0: and ur0:, and one of another volume. */
+    static __attribute__((unused)) char device_ux0, device_ur0, device_other;
+    #define DEVICE(name) ((SceVfsVnode *)&device_##name)
+    static int current_thread, opening;
+    static void (*while_reading)(int volume);
+    int ksceKernelGetThreadId(void) { return current_thread; }
     SceUID ksceIoDopen(const char *name)
     {
         strcat(opened, name);
         open_folders += open_result >= 0;
+        opening = strcmp(name, "ux0:/") != 0;
         return open_result;
+    }
+    /* One read of the device, by the storage thread. */
+    int ksceIoDread(SceUID id, SceIoDirent *entry)
+    {
+        SceSize done;
+        int io = io_result;
+
+        (void)id; (void)entry;
+        if (while_reading)
+            while_reading(opening);
+        current_thread = storage_thread_id;
+        io_result = 0;
+        if (storage_hook_result >= 0)
+            device_read(opening ? DEVICE(ur0) : DEVICE(ux0), NULL, NULL, 1, 0,
+                &done);
+        io_result = io;
+        current_thread = 0;
+        return 1;
     }
     int ksceIoDclose(SceUID id)
     { open_folders -= id == open_result; return 0; }
@@ -234,6 +296,20 @@ KERNEL_MAIN = f"""
         uint32_t function, const void *hook)
     {
         (void)pid;
+        if (library == 0x40FD29C7 && !strcmp(module, "SceExfatfs"))
+        {
+            if (storage_hook_result < 0)
+                return storage_hook_result;
+            if (function == 0xABBC80E3 && hook == (const void *)device_read)
+                *reference = 3;
+            else if (function == 0xA53C040D &&
+                hook == (const void *)device_write)
+                *reference = 4;
+            else
+                return -6;
+            ++storage_hooks;
+            return 20;
+        }
         if (library != 0x1590166F || hook_result < 0)
             return -5;
         ++hooks;
@@ -283,6 +359,29 @@ KERNEL_MAIN = f"""
             now_us += 10 * SECOND;
             timer_handler(NULL);
         }
+    }
+"""
+
+STUCK_STORAGE = r"""
+    /* The four threads find the time for it, and the storage not. */
+    static void stuck(int count)
+    {
+        int cpu;
+
+        while (count-- > 0)
+        {
+            now_us += 10 * SECOND;
+            for (cpu = 0; cpu < CPUS; ++cpu)
+                ++beats[cpu];
+            check_counters(&observers[0]);
+            timer_handler(NULL);
+        }
+    }
+
+    /* As after one round that worked. */
+    static __attribute__((unused)) void wait_for_ux0(void)
+    {
+        read_folder("ux0:/", read_folder("ux0:/", NULL));
     }
 """
 
@@ -668,22 +767,7 @@ class RecoverKernelTests(unittest.TestCase):
         """)
 
     def test_stuck_storage_resets_the_console(self):
-        run_kernel(r"""
-            /* The four threads find the time for it, and the storage not. */
-            static void stuck(int count)
-            {
-                int cpu;
-
-                while (count-- > 0)
-                {
-                    now_us += 10 * SECOND;
-                    for (cpu = 0; cpu < CPUS; ++cpu)
-                        ++beats[cpu];
-                    check_counters(&observers[0]);
-                    timer_handler(NULL);
-                }
-            }
-
+        run_kernel(STUCK_STORAGE + r"""
             int main(void)
             {
                 int i;
@@ -705,11 +789,15 @@ class RecoverKernelTests(unittest.TestCase):
                 storage_thread(0, NULL);
                 CHECK(beats[STORAGE] == 4 && !open_folders);
                 active = VITACOMPANION_RECOVER_CRASH;
+                CHECK(!storage_is_counted());
 
+                open_result = 7;
+                wait_for_ux0();
+                CHECK(storage_is_counted());
                 for (i = 0; i < 100; ++i)
                 {
                     ++beats[STORAGE];
-                    stuck(5);
+                    stuck(5); /* slow, but it goes on */
                 }
                 stuck(1);
                 CHECK(!resets);
@@ -718,12 +806,12 @@ class RecoverKernelTests(unittest.TestCase):
                 stuck(3);
                 CHECK(resets == 4 && panics == 1);
 
-                /* Left alone with a low battery, and a minute again after. */
+                /* Left alone with a low battery, and as long again after. */
                 ++beats[STORAGE];
                 stuck(1);
                 resets = panics = 0;
                 percent = 10;
-                stuck(50);
+                stuck(200);
                 CHECK(!resets && !panics);
                 online = 1;
                 stuck(5);
@@ -736,7 +824,7 @@ class RecoverKernelTests(unittest.TestCase):
                 stuck(1);
                 resets = 0;
                 event(0, 0x20F, NULL, NULL);
-                stuck(20);
+                stuck(200);
                 event(1, 0x100000, NULL, NULL);
                 stuck(6);
                 CHECK(!resets);
@@ -746,6 +834,158 @@ class RecoverKernelTests(unittest.TestCase):
                 CHECK(vitacompanion_recover_set(0) == 0 && !threads);
                 CHECK(!(vitacompanion_recover_state() &
                     VITACOMPANION_RECOVER_STORAGE));
+                return 0;
+            }
+        """)
+
+    def test_slow_storage_is_not_stuck(self):
+        run_kernel(STUCK_STORAGE + r"""
+            int main(void)
+            {
+                SceSize done;
+                int i;
+
+                CHECK(vitacompanion_recover_set(1) == 0 && !storage_hooks);
+                CHECK(vitacompanion_recover_set(2) == 0 && storage_hooks == 2);
+                CHECK(hooks == 1);
+                wait_for_ux0();
+                continued = 0;
+
+                /* An hour of writing zeros, and then of reading, while opening
+                 * a folder waits. One transfer a minute is enough. */
+                for (i = 0; i < 60; ++i)
+                {
+                    stuck(5);
+                    CHECK(device_write(DEVICE(ux0), NULL, NULL, 1, 1ll << 40,
+                        &done) == 0);
+                    stuck(1);
+                }
+                for (i = 0; i < 60; ++i)
+                {
+                    stuck(5);
+                    CHECK(device_read(DEVICE(ux0), NULL, NULL, 1, 1ll << 40,
+                        &done) == 0);
+                    stuck(1);
+                }
+                CHECK(!resets && !panics && continued == 120 && !direct);
+
+                /* Tried again and again without success. */
+                io_result = (int)0x80010005;
+                for (i = 0; i < 6; ++i)
+                {
+                    CHECK(!resets);
+                    CHECK(device_read(DEVICE(ux0), NULL, NULL, 1, 0,
+                        &done) == io_result);
+                    CHECK(device_write(DEVICE(ux0), NULL, NULL, 1, 0,
+                        &done) == io_result);
+                    stuck(1);
+                }
+                CHECK(resets == 1);
+
+                /* The other volumes are as busy as ever. */
+                count_storage();
+                stuck(1);
+                io_result = resets = 0;
+                for (i = 0; i < 6; ++i)
+                {
+                    CHECK(!resets);
+                    CHECK(device_write(DEVICE(other), NULL, NULL, 1, 0, &done) == 0);
+                    CHECK(device_write(DEVICE(ur0), NULL, NULL, 1, 0, &done) == 0);
+                    stuck(1);
+                }
+                CHECK(resets == 1);
+
+                /* A read may still be in there: only the unload removes them. */
+                CHECK(vitacompanion_recover_set(0) == 0 && released == 1);
+                CHECK(vitacompanion_recover_set(2) == 0 && storage_hooks == 2);
+                released = 0;
+                timer_running = 0;
+                vitacompanion_recover_term();
+                CHECK(released == 3 && !storage_is_counted());
+                return 0;
+            }
+        """)
+
+    def test_storage_hook_is_called_before_it_has_its_reference(self):
+        run_kernel(r"""
+            int main(void)
+            {
+                SceSize done;
+
+                io_result = 7;
+                watched_device = DEVICE(ux0);
+                CHECK(device_read(DEVICE(ux0), NULL, NULL, 1, 0, &done) == 7);
+                CHECK(device_write(DEVICE(ux0), NULL, NULL, 1, 0, &done) == 7);
+                CHECK(direct == 2 && !continued && beats[STORAGE] == 2);
+                return 0;
+            }
+        """)
+
+    def test_each_round_learns_the_devices(self):
+        run_kernel(STUCK_STORAGE + r"""
+            static SceVfsVnode *seen[8];
+            static int reads;
+
+            static void look(int volume)
+            {
+                (void)volume;
+                seen[reads++] = watched_device;
+                /* It sleeps and wakes up in the second round. */
+                if (reads == 4)
+                    ++session;
+            }
+
+            int main(void)
+            {
+                CHECK(vitacompanion_recover_set(2) == 0);
+                while_reading = look;
+                stop_feature = VITACOMPANION_RECOVER_CRASH;
+                rounds = 4;
+                storage_thread(0, NULL);
+                CHECK(reads == 8 && beats[STORAGE] == 4);
+                CHECK(!seen[0] && !seen[1]);
+                CHECK(seen[2] == DEVICE(ux0) && seen[3] == DEVICE(ur0));
+                CHECK(!seen[4] && !seen[5]);
+                CHECK(seen[6] == DEVICE(ux0) && seen[7] == DEVICE(ur0));
+
+                /* The card is gone: whatever comes next is a new one. */
+                open_result = -1;
+                CHECK(!read_folder("ux0:/", DEVICE(ux0)));
+
+                /* Not learned yet, so as if nothing could be counted. */
+                open_result = 7;
+                while_reading = NULL;
+                count_storage();
+                read_folder("ux0:/", NULL);
+                stuck(2); /* the first after it woke up does not count */
+                stuck(59);
+                CHECK(!resets);
+                stuck(1);
+                CHECK(resets == 1);
+                return 0;
+            }
+        """)
+
+    def test_storage_that_cannot_be_counted_gets_ten_minutes(self):
+        run_kernel(STUCK_STORAGE + r"""
+            int main(void)
+            {
+                storage_hook_result = -5;
+                /* Everything else works. */
+                CHECK(vitacompanion_recover_set(2) == 0 && threads == 5);
+                wait_for_ux0();
+                stuck(1);
+                stuck(59);
+                CHECK(!resets);
+                stuck(1);
+                CHECK(resets == 1 && !panics);
+                stuck(3);
+                CHECK(panics == 1);
+
+                /* The next time, they may work. */
+                storage_hook_result = 0;
+                CHECK(vitacompanion_recover_set(0) == 0);
+                CHECK(vitacompanion_recover_set(2) == 0 && storage_hooks == 2);
                 return 0;
             }
         """)

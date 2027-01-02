@@ -277,9 +277,10 @@ not count as one, and starts the count again. A console
 that you turn off on battery stays off, and so does one that crashes with less
 than 20% of battery and no charger.
 
-Storage counts as stuck when opening a folder of `ux0:` or `ur0:` takes more than a
-minute. Anything else that needs a file is stuck then as well, which can include
-turning off the console from its menu. A game that hangs or crashes by itself does not restart the console.
+Storage counts as stuck when `ux0:` or `ur0:` does not answer for a minute and nothing
+is read from it or written to it either. Slow operations, such as making a file much larger, do not
+restart the console. To restart a stuck console at once, send `reboot`. A game that
+hangs or crashes by itself does not restart the console.
 
 `syscon enable` writes to the flash of Syscon, the chip that handles power, and
 stays even without VitaCompanion. It refuses if the settings are not the expected

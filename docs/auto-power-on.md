@@ -189,12 +189,26 @@ running: every FTP transfer and the save of `reboot` waited for good, the game's
 own logs had stopped, and turning it off from the menu froze the screen. The CPUs
 were fine, so nothing noticed. What blocked the storage is not known.
 
-A fifth counter, of a thread that opens `ux0:/` and then `ur0:/` every 10 s, goes
-through the same checks. Every operation of exFAT takes the lock of its volume, so
-opening a folder waits for one that is stuck. It reads rather than writes: a write
+A fifth counter, of a thread that opens `ux0:/` and then `ur0:/` every 10 s and reads
+one entry, goes through the same checks. Every operation of exFAT takes the lock of its
+volume, so this waits for one that is stuck. It reads rather than writes: a write
 would wear the flash, and the reset could come in the middle of it. An error does
 not count, as there may be no memory card. With a low battery the console is left
 as it is.
+
+Waiting for a minute is not enough to tell. To make a file larger, exFAT writes zeros
+up to the new size and keeps the lock all along. That took 29 s for 256 MiB, so a
+healthy console would be reset in the middle of writing about 530 MiB. But it keeps
+finishing writes, and a stuck one does not. So two hooks count those that succeed, and
+each one counts like a folder that was read: `sceVopPread` and `sceVopPwrite` as
+SceExfatfs imports them, which is all that it uses to read and write a device, USB
+included.
+
+Only those of the same device count: SceShell writes to another volume every few
+seconds, also while `ux0:` is stuck. The first entry of a root folder always comes from
+the device, so the hooks see which one the thread uses for each volume. While that is
+not known, or if the hooks cannot be set, the limit is 10 minutes. `reboot` works at
+once, also while the storage is stuck.
 
 The checks are paused from the start of a suspend until the console is back. A
 timer that missed hours catches up with many calls in a row, so calls that are
@@ -260,8 +274,9 @@ and enso_ex, without `retail-cp`. The times start at the crash, and include abou
 | C1 | on battery: back after 85 s, factor `0x04` |
 | C2 | on battery: back after 24 s, factor `0x04` |
 | C3 | on battery: the GPU crash screen and its dump, which took over a minute, then a restart, factor `0x04` |
-| C6 | on 2027-01-02, on a charger: reset 66 s after the block began, back 23 s later, factor `0x04`. With the setting off, FTP hung until the block ended. `reboot` during the block: back after 45 s |
-| C7 | the slowest time to open `ux0:/` was 4.4 s, with three large transfers and many small files at once, and 0.2 s without them. `ur0:/` took 0.2 s at most. A complete installation was not tried |
+| C6 | on 2027-01-02, on a charger: reset about 67 s after the block began, back 14 s later. With the setting off, FTP hung until the block ended. `reboot` during the block: back after 45 s |
+| C7 | the slowest time to open `ux0:/` was 4.4 s, with three large transfers and many small files at once, and 0.2 s without them. `ur0:/` took 0.2 s at most. Making a file of 5 bytes 256 MiB large blocked `ux0:` for 28.9 s. A complete installation was not tried |
+| C8 | with 768 MiB: `ux0:` was blocked for 92 s, and the console did not restart. The upload itself then failed |
 | T1, T2, T4 | with the wall charger and the hub: turns on when plugged in, and again after a shutdown while plugged in |
 | T3 | asleep for 4 minutes on the hub with the `standby` command, and woken up with the power button: no restart |
 | B6 | on battery, with the power button and `nosleep=always`: off the network about 30 s later, and resumed when woken up. Not tried with an alarm of the system |
@@ -377,6 +392,7 @@ With `config restart_on_crash on`.
 
 | C6 | `block`. Once with `config restart_on_crash off` to compare | restarts after 60 to 80 s. Without: FTP hangs for 100 s |
 | C7 | `latency`, then large transfers and an installation | far below 60 s |
+| C8 | Make a small file 768 MiB large, which blocks `ux0:` for about 90 s | no restart |
 
 ### T. On the bottom USB port
 
@@ -444,11 +460,14 @@ How sure each part is:
 After a firmware update that changes Syscon's layout, `0x1AA` is kept but the
 wake masks go back to their defaults: `config restart_on_crash` says so.
 
-**Firmware 3.60.** All functions used exist there with the same NIDs, according to
-the VitaSDK database. Their behaviour was only read for 3.65: in particular the
-numbers of the power events, and the two imports that are hooked. If a hook
-cannot be installed, `config restart_on_crash` says so and changes nothing. There is no known
-function to cancel a kernel timer on 3.60, so the timer ends by itself.
+**Other firmwares.** On 2027-01-02, everything that the plugins import, look up or
+hook was looked up in the decrypted modules of 38 builds: retail 3.60 to 3.74, devkit,
+testkit, internal builds and the 4.00 debug one. All of it is there, and no offset in a
+system module is used. ScePower, with the numbers of the power events, is the same in
+all of them but for 5 bytes. It only ran on 3.65, though. If the hook of SceAppMgr or
+SceVshBridge cannot be installed, `config restart_on_crash` says so and changes
+nothing. There is no known function to cancel a kernel timer on 3.60, so the timer ends
+by itself.
 
 The reimplementation is itself reverse engineered and was not compared with the
 original binaries here.

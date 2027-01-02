@@ -13,7 +13,9 @@
  *
  * Stuck storage. The CPUs are fine then, but whatever opens a file waits for
  * good: apps, FTP, and also the menu that turns the console off. So another
- * thread opens a folder of each volume again and again, and counts as well.
+ * thread reads a folder of each volume again and again, and counts as well. A
+ * slow operation makes it wait too, but keeps finishing reads and writes of the
+ * same device: those count as well.
  */
 #include "recover.h"
 
@@ -29,6 +31,7 @@
 #include <psp2kern/kernel/threadmgr.h>
 #include <psp2kern/kernel/threadmgr/event_flags.h>
 #include <psp2kern/power.h>
+#include <psp2kern/vfs.h>
 #include <stdint.h>
 #include <string.h>
 #include <taihen.h>
@@ -45,6 +48,9 @@ int ksceKernelUnregisterSysEventHandler(SceUID handler);
 #define POWER_LIBRARY_NID 0x1590166F
 #define REQUEST_STANDBY_NID 0x2B7C7CF4
 #define GET_WAKEUP_FACTOR_NID 0x9F26222A
+#define IO_LIBRARY_NID 0x40FD29C7
+#define DEVICE_READ_NID 0xABBC80E3
+#define DEVICE_WRITE_NID 0xA53C040D
 
 /* The steps of a change of power state, as ScePower announces them. Threads
  * and Syscon still work in both. */
@@ -75,9 +81,15 @@ int ksceKernelUnregisterSysEventHandler(SceUID handler);
 #define CPUS 4
 #define STORAGE CPUS /* the counter after those of the CPUs */
 #define COUNTERS (CPUS + 1)
+#define VOLUMES 2
 #define CHECK_PERIOD_US (10 * 1000 * 1000)
 #define CHECKS_BEFORE_RESET 6 /* 60 s */
-#define CHECKS_BEFORE_PANIC 9 /* if the reset did not work */
+#define CHECKS_BEFORE_PANIC 3 /* after that, if the reset did not work */
+/* 10 minutes when the reads and writes cannot be counted. To make a file larger,
+ * exFAT writes zeros up to the new size with its volume locked, at about 9 MB/s.
+ * That is 29 s for 256 MiB, and a reset in the middle of it is the last thing it
+ * needs. */
+#define UNCOUNTED_STORAGE_MORE_CHECKS 54
 
 /* Above any app, so that a busy one cannot make the storage look stuck. */
 #define STORAGE_PRIORITY 0x30
@@ -111,6 +123,14 @@ static SceUID shell_hook = -1;
 static SceUID factor_hook = -1;
 static tai_hook_ref_t shell_reference;
 static tai_hook_ref_t factor_reference;
+static SceUID read_hook = -1;
+static SceUID write_hook = -1;
+static tai_hook_ref_t read_reference;
+static tai_hook_ref_t write_reference;
+/* The device of the volume whose folder is being read, NULL if not known. */
+static SceVfsVnode *volatile watched_device;
+/* The one that the storage thread itself used last. */
+static SceVfsVnode *volatile used_device;
 
 static volatile uint32_t beats[COUNTERS];
 static observer observers[CPUS + 1]; /* the last one is the timer's */
@@ -256,12 +276,17 @@ static int power_event(int resume, int event, void *argument, void *option)
     return 0;
 }
 
+static int storage_is_counted(void)
+{
+    return read_hook >= 0 && write_hook >= 0 && watched_device;
+}
+
 static void restart_or_panic(unsigned int missed)
 {
     static const SceKernelDebugInfo info = {
         .func = "vitacompanion", .file = "recover.c"};
 
-    if (missed >= CHECKS_BEFORE_PANIC)
+    if (missed >= CHECKS_BEFORE_RESET + CHECKS_BEFORE_PANIC)
         ksceKernelPanic(&info, __builtin_return_address(0));
     /* Not a panic at first: a kernel crash may stop the console for good. */
     if (missed >= CHECKS_BEFORE_RESET)
@@ -273,6 +298,7 @@ static void check_counters(observer *own)
 {
     uint64_t now = (uint64_t)ksceKernelGetSystemTimeWide();
     unsigned int most = 0;
+    unsigned int missed;
     int i;
 
     if (suspending || own->session != session || !own->checked_us)
@@ -301,8 +327,12 @@ static void check_counters(observer *own)
         else
             ++own->missed[i];
         own->beats[i] = count;
-        if (own->missed[i] > most)
-            most = own->missed[i];
+        missed = own->missed[i];
+        if (i == STORAGE && !storage_is_counted())
+            missed -= missed < UNCOUNTED_STORAGE_MORE_CHECKS ?
+                missed : UNCOUNTED_STORAGE_MORE_CHECKS;
+        if (missed > most)
+            most = missed;
     }
     restart_or_panic(most);
 }
@@ -353,25 +383,99 @@ static int watch_thread(SceSize size, void *argument)
     return 0;
 }
 
-/* An operation that is stuck keeps the lock of its volume, which opening a
- * folder takes as well. An error is an answer: there may be no memory card. */
+static void count_storage(void)
+{
+    __atomic_fetch_add(&beats[STORAGE], 1, __ATOMIC_RELAXED);
+}
+
+/* SceShell writes to another volume every few seconds, also when this one is
+ * stuck. One that fails is not progress: it may be tried again forever. */
+static void transfer_ended(SceVfsVnode *device, int result)
+{
+    if (ksceKernelGetThreadId() == storage_thread_id)
+        used_device = device;
+    else if (result >= 0 && device == watched_device)
+        count_storage();
+}
+
+/* All that exFAT does with a device, whatever it is, goes through these two.
+ *
+ * taiHEN only gives the reference after it has changed the function, and another
+ * CPU may call it in between: the storage is busy while the console starts. */
+static int device_read(SceVfsVnode *device, SceVfsFile *file, void *data,
+    SceSize size, SceOff offset, SceSize *done)
+{
+    tai_hook_ref_t hook = __atomic_load_n(&read_reference, __ATOMIC_ACQUIRE);
+    int result = hook ?
+        TAI_CONTINUE(int, hook, device, file, data, size, offset, done) :
+        ksceVopPread(device, file, data, size, offset, done);
+
+    transfer_ended(device, result);
+    return result;
+}
+
+static int device_write(SceVfsVnode *device, SceVfsFile *file,
+    const void *data, SceSize size, SceOff offset, SceSize *done)
+{
+    tai_hook_ref_t hook = __atomic_load_n(&write_reference, __ATOMIC_ACQUIRE);
+    int result = hook ?
+        TAI_CONTINUE(int, hook, device, file, data, size, offset, done) :
+        ksceVopPwrite(device, file, data, size, offset, done);
+
+    transfer_ended(device, result);
+    return result;
+}
+
+/* They stay until the module is unloaded: a read that is stuck is still in one. */
+static void hook_storage(void)
+{
+    if (read_hook < 0)
+        read_hook = taiHookFunctionImportForKernel(KERNEL_PID,
+            &read_reference, "SceExfatfs", IO_LIBRARY_NID, DEVICE_READ_NID,
+            device_read);
+    if (write_hook < 0)
+        write_hook = taiHookFunctionImportForKernel(KERNEL_PID,
+            &write_reference, "SceExfatfs", IO_LIBRARY_NID, DEVICE_WRITE_NID,
+            device_write);
+}
+
+/* An operation that is stuck keeps the lock of its volume, which this takes as
+ * well. An error is an answer: there may be no memory card. The first entry of
+ * the folder always comes from the device, which tells which one it is. */
+static SceVfsVnode *read_folder(const char *name, SceVfsVnode *device)
+{
+    static SceIoDirent entry;
+    SceUID folder;
+
+    used_device = NULL;
+    watched_device = device;
+    folder = ksceIoDopen(name);
+    if (folder >= 0)
+    {
+        ksceIoDread(folder, &entry);
+        ksceIoDclose(folder);
+    }
+    return used_device;
+}
+
 static int storage_thread(SceSize size, void *argument)
 {
-    static const char *const folders[] = {"ux0:/", "ur0:/"};
+    static const char *const folders[VOLUMES] = {"ux0:/", "ur0:/"};
+    SceVfsVnode *devices[VOLUMES] = {NULL, NULL};
+    unsigned int known = session;
     unsigned int i;
 
     (void)size;
     (void)argument;
     while (active & VITACOMPANION_RECOVER_CRASH)
     {
-        for (i = 0; i < sizeof(folders) / sizeof(folders[0]); ++i)
-        {
-            SceUID folder = ksceIoDopen(folders[i]);
-
-            if (folder >= 0)
-                ksceIoDclose(folder);
-        }
-        ++beats[STORAGE];
+        /* Another card may have been put in meanwhile. */
+        if (known != session)
+            memset(devices, 0, sizeof(devices));
+        known = session;
+        for (i = 0; i < VOLUMES; ++i)
+            devices[i] = read_folder(folders[i], devices[i]);
+        count_storage();
         wait_for(stop_flag, SCE_EVENT_WAITOR, CHECK_PERIOD_US);
     }
     return 0;
@@ -529,6 +633,7 @@ static int start_watch(void)
         if (shell_hook < 0)
             return shell_hook;
     }
+    hook_storage();
     ksceKernelClearEventFlag(stop_flag, ~1U);
     memset(observers, 0, sizeof(observers));
     active |= VITACOMPANION_RECOVER_CRASH;
@@ -622,6 +727,11 @@ void vitacompanion_recover_term(void)
     if (factor_hook >= 0)
         taiHookReleaseForKernel(factor_hook, factor_reference);
     factor_hook = -1;
+    if (read_hook >= 0)
+        taiHookReleaseForKernel(read_hook, read_reference);
+    if (write_hook >= 0)
+        taiHookReleaseForKernel(write_hook, write_reference);
+    read_hook = write_hook = -1;
     if (event_handler >= 0)
         ksceKernelUnregisterSysEventHandler(event_handler);
     event_handler = -1;
